@@ -58,6 +58,9 @@
    Isolation (READ UNCOMMITTED / READ ONLY) fica na conexão API/MCP.
    Oracle Aptools: NÃO terminar o SELECT com `;` (ORA-00933). MSSQL pode
    manter o terminador. O produto (aba Oracle) já omite o `;`.
+   MSSQL Aptools (SS2017-era / ApA-004890): NÃO usar STRING_AGG(…) WITHIN
+   GROUP (ORDER BY …) — cláusula só no SQL Server 2022+. Horário = STUFF +
+   FOR XML PATH; beneficios_agg = STRING_AGG sem WITHIN GROUP.
    ============================================================================ */
 
 
@@ -156,10 +159,16 @@ CTE_HT_PARTS AS (
 ),
 CTE_HORARIO_TRABALHO AS (
     SELECT
-        HRI_CdiHorario,
-        STRING_AGG(part, ' / ') WITHIN GROUP (ORDER BY seq) AS horario_trabalho_atual
-    FROM CTE_HT_PARTS
-    GROUP BY HRI_CdiHorario
+        ht_parts.HRI_CdiHorario,
+        STUFF((
+            SELECT ' / ' + p2.part
+            FROM CTE_HT_PARTS p2
+            WHERE p2.HRI_CdiHorario = ht_parts.HRI_CdiHorario
+            ORDER BY p2.seq
+            FOR XML PATH(''), TYPE
+        ).value('.', 'NVARCHAR(MAX)'), 1, 3, '') AS horario_trabalho_atual
+    FROM CTE_HT_PARTS ht_parts
+    GROUP BY ht_parts.HRI_CdiHorario
 ),
 CTE_BEN_CONTRATO AS (
     SELECT
@@ -249,11 +258,12 @@ CTE_BENEFICIOS_AGG AS (
         EMP_CdiEmpresa, LOC_CdiLocal, cnpj_completo, cod_cc,
         CON_CdiCargo, desc_cargo, CON_CdiVinculo, CON_CdiHorario,
         cycle_len, work_days, off_days, carga_semanal, carga_mensal, cod_sindicato,
+        /* STRING_AGG without WITHIN GROUP — SS2017 Aptools (WITHIN GROUP = SS2022+) */
         STRING_AGG(
             CAST(cod_tipo AS VARCHAR(20)) + '|' + desc_tipo + '|' +
             CAST(CAST(valor_medio AS DECIMAL(18,2)) AS VARCHAR(40)),
             CHAR(59)
-        ) WITHIN GROUP (ORDER BY cod_tipo) AS beneficios_agg
+        ) AS beneficios_agg
     FROM CTE_BEN_GRUPO
     GROUP BY
         EMP_CdiEmpresa, LOC_CdiLocal, cnpj_completo, cod_cc,

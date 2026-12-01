@@ -19,6 +19,10 @@
  * nome_filial (Apdata D1s — not DssLocal). Org labels, not person PII.
  * Sindicato: Sindicatos SIN_* via CON_CdiSindicato.
  * Horas Base: QuantidadesHorasMes HMV_* via CON_CdiQuantidadeHoraMes.
+ *
+ * MSSQL Aptools: SQL Server 2017-era engines reject STRING_AGG(…) WITHIN GROUP
+ * (ORDER BY …) — that clause is SQL Server 2022+. Horário uses STUFF/FOR XML
+ * PATH (ordered, 2005+); beneficios_agg uses STRING_AGG without WITHIN GROUP.
  */
 
 import {
@@ -71,6 +75,26 @@ const MSSQL_PBV_LATEST = `
     ) u
         ON u.PBV_CdiPlanoBeneficio = p.PBV_CdiPlanoBeneficio
        AND u.max_inicio = p.PBV_DtdInicio
+`.trim()
+
+/**
+ * Ordered horário concat for SQL Server 2017 Aptools.
+ * Do NOT use STRING_AGG(…) WITHIN GROUP — SS2022+ only (ApA-004890).
+ */
+const MSSQL_CTE_HORARIO_TRABALHO = `
+CTE_HORARIO_TRABALHO AS (
+    SELECT
+        ht_parts.HRI_CdiHorario,
+        STUFF((
+            SELECT ' / ' + p2.part
+            FROM CTE_HT_PARTS p2
+            WHERE p2.HRI_CdiHorario = ht_parts.HRI_CdiHorario
+            ORDER BY p2.seq
+            FOR XML PATH(''), TYPE
+        ).value('.', 'NVARCHAR(MAX)'), 1, 3, '') AS horario_trabalho_atual
+    FROM CTE_HT_PARTS ht_parts
+    GROUP BY ht_parts.HRI_CdiHorario
+)
 `.trim()
 
 const ORACLE_PBV_LATEST = `
@@ -171,13 +195,7 @@ CTE_HT_PARTS AS (
               AND i.fim > w.fim
           )
 ),
-CTE_HORARIO_TRABALHO AS (
-    SELECT
-        HRI_CdiHorario,
-        STRING_AGG(part, ' / ') WITHIN GROUP (ORDER BY seq) AS horario_trabalho_atual
-    FROM CTE_HT_PARTS
-    GROUP BY HRI_CdiHorario
-),
+${MSSQL_CTE_HORARIO_TRABALHO},
 CTE_BEN_CONTRATO AS (
     SELECT
         cbn.CBN_CdiContratado,
@@ -254,11 +272,12 @@ CTE_BENEFICIOS_AGG AS (
         EMP_CdiEmpresa, LOC_CdiLocal, cnpj_completo, cod_cc,
         CON_CdiCargo, desc_cargo, CON_CdiVinculo, CON_CdiHorario,
         cycle_len, work_days, off_days, carga_semanal, carga_mensal, cod_sindicato,
+        /* STRING_AGG without WITHIN GROUP — SS2017 Aptools (WITHIN GROUP = SS2022+) */
         STRING_AGG(
             CAST(cod_tipo AS VARCHAR(20)) + '|' + desc_tipo + '|' +
             CAST(CAST(valor_medio AS DECIMAL(18,2)) AS VARCHAR(40)),
             CHAR(59)
-        ) WITHIN GROUP (ORDER BY cod_tipo) AS beneficios_agg
+        ) AS beneficios_agg
     FROM CTE_BEN_GRUPO
     GROUP BY
         EMP_CdiEmpresa, LOC_CdiLocal, cnpj_completo, cod_cc,
@@ -688,13 +707,7 @@ CTE_HT_PARTS AS (
               AND i.fim > w.fim
           )
 ),
-CTE_HORARIO_TRABALHO AS (
-    SELECT
-        HRI_CdiHorario,
-        STRING_AGG(part, ' / ') WITHIN GROUP (ORDER BY seq) AS horario_trabalho_atual
-    FROM CTE_HT_PARTS
-    GROUP BY HRI_CdiHorario
-),
+${MSSQL_CTE_HORARIO_TRABALHO},
 CTE_BEN_CONTRATO AS (
     SELECT
         cbn.CBN_CdiContratado,
@@ -721,11 +734,12 @@ ${MSSQL_PBV_LATEST}
 CTE_BENEFICIOS_AGG AS (
     SELECT
         CBN_CdiContratado,
+        /* STRING_AGG without WITHIN GROUP — SS2017 Aptools (WITHIN GROUP = SS2022+) */
         STRING_AGG(
             CAST(cod_tipo AS VARCHAR(20)) + '|' + desc_tipo + '|' +
             CAST(CAST(valor_medio AS DECIMAL(18,2)) AS VARCHAR(40)),
             CHAR(59)
-        ) WITHIN GROUP (ORDER BY cod_tipo) AS beneficios_agg
+        ) AS beneficios_agg
     FROM CTE_BEN_CONTRATO
     GROUP BY CBN_CdiContratado
 )
