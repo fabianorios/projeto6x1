@@ -119,7 +119,13 @@ describe('extractor SQL (SPA)', () => {
     assert.match(mssql, /TJO_OplTrabalhada/)
     assert.match(mssql, /AS horario_trabalho_atual/)
     assert.match(mssql, /intervalo /)
-    assert.match(mssql, /STRING_AGG\(part, ' \/ '\)/)
+    // SS2017 Aptools: STUFF/FOR XML PATH — not STRING_AGG…WITHIN GROUP (SS2022+)
+    assert.match(mssql, /STUFF\s*\(/)
+    assert.match(mssql, /FOR\s+XML\s+PATH\s*\(\s*''\s*\)/)
+    assert.ok(
+      !/STRING_AGG\s*\(\s*part\s*,/i.test(mssql),
+      'MSSQL horário must not use STRING_AGG(part)',
+    )
     assert.match(oracle, /CTE_HORARIO_TRABALHO/)
     assert.match(oracle, /CTE_HT_ITENS/)
     assert.match(oracle, /JOI_HrdHoraMinutoInicio/)
@@ -192,6 +198,31 @@ describe('extractor SQL (SPA)', () => {
     assert.match(mssql, /STRING_AGG/)
     assert.match(mssql, /\bISNULL\s*\(/)
     assert.ok(!/\bLISTAGG\s*\(/i.test(mssql))
+  })
+
+  it('MSSQL Aptools rejects STRING_AGG WITHIN GROUP (ApA-004890 / SS2017)', () => {
+    for (const includeBenefits of [true, false] as const) {
+      for (const grain of ['nominal', 'aggregate'] as const) {
+        const sql = getAptoolsExtractorScript('mssql', {
+          grain,
+          includeBenefits,
+        })
+        assert.ok(
+          !/STRING_AGG\s*\([\s\S]*?\)\s*WITHIN\s+GROUP\s*\(/i.test(sql),
+          `${grain}/benefits=${includeBenefits}: STRING_AGG WITHIN GROUP is SS2022+ (ApA-004890)`,
+        )
+        assert.match(sql, /STUFF\s*\(/)
+        assert.match(sql, /FOR\s+XML\s+PATH\s*\(\s*''\s*\)/)
+        assert.match(sql, /\.value\s*\(\s*'\.'\s*,\s*'NVARCHAR\(MAX\)'\s*\)/)
+        if (includeBenefits) {
+          assert.match(sql, /STRING_AGG\s*\(/)
+          assert.ok(
+            !/STRING_AGG\s*\([\s\S]*?\)\s*WITHIN\s+GROUP/i.test(sql),
+            'beneficios_agg must use STRING_AGG without WITHIN GROUP',
+          )
+        }
+      }
+    }
   })
 
   it('Oracle Aptools Folha must not end with ; (ORA-00933) and LISTAGG parses', () => {

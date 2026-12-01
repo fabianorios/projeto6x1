@@ -57,7 +57,18 @@ describe("SqlProfilesStore", () => {
     assert.match(slots.FOLHA_E_ESCALAS.mssql, /JOI_HrdHoraMinutoInicio/);
     assert.match(slots.FOLHA_E_ESCALAS.mssql, /AS horario_trabalho_atual/);
     assert.match(slots.FOLHA_E_ESCALAS.mssql, /intervalo /);
-    assert.match(slots.FOLHA_E_ESCALAS.mssql, /STRING_AGG\(part, ' \/ '\)/);
+    // SS2017 Aptools: STUFF/FOR XML PATH (not STRING_AGG…WITHIN GROUP)
+    assert.match(slots.FOLHA_E_ESCALAS.mssql, /STUFF\s*\(/);
+    assert.match(slots.FOLHA_E_ESCALAS.mssql, /FOR\s+XML\s+PATH\s*\(\s*''\s*\)/);
+    assert.ok(
+      !/STRING_AGG\s*\(\s*part\s*,/i.test(slots.FOLHA_E_ESCALAS.mssql),
+    );
+    assert.ok(
+      !/STRING_AGG\s*\([\s\S]*?\)\s*WITHIN\s+GROUP\s*\(/i.test(
+        slots.FOLHA_E_ESCALAS.mssql,
+      ),
+      "FOLHA_E_ESCALAS.mssql must not use STRING_AGG WITHIN GROUP (ApA-004890)",
+    );
     assert.match(slots.FOLHA_E_ESCALAS.oracle, /AS horario_trabalho_atual/);
     assert.match(slots.FOLHA_E_ESCALAS.oracle, /LISTAGG\(part, ' \/ '\)/);
     assert.match(slots.FOLHA_E_ESCALAS.oracle, /intervalo /);

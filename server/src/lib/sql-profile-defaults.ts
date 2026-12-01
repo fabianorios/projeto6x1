@@ -106,10 +106,17 @@ CTE_HT_PARTS AS (
           )
 ),
 CTE_HORARIO_TRABALHO AS (
-    SELECT HRI_CdiHorario,
-        STRING_AGG(part, ' / ') WITHIN GROUP (ORDER BY seq) AS horario_trabalho_atual
-    FROM CTE_HT_PARTS
-    GROUP BY HRI_CdiHorario
+    SELECT
+        ht_parts.HRI_CdiHorario,
+        STUFF((
+            SELECT ' / ' + p2.part
+            FROM CTE_HT_PARTS p2
+            WHERE p2.HRI_CdiHorario = ht_parts.HRI_CdiHorario
+            ORDER BY p2.seq
+            FOR XML PATH(''), TYPE
+        ).value('.', 'NVARCHAR(MAX)'), 1, 3, '') AS horario_trabalho_atual
+    FROM CTE_HT_PARTS ht_parts
+    GROUP BY ht_parts.HRI_CdiHorario
 )
 SELECT
     CAST(e.EMP_CdiEmpresa AS VARCHAR(20)) AS cod_empresa,
