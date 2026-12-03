@@ -58,9 +58,26 @@ export const PAYROLL_CSV_HEADERS = [
   'beneficios_agg',
   'regime_funcionamento',
   'he_media_mensal_horas',
+  // Quadro T–W (jornadas 1215) — optional; Portuguese Folha headers aliased below
+  'entrada',
+  'saida_almoco',
+  'entrada_almoco',
+  'saida',
 ] as const
 
 export type PayrollCsvHeader = (typeof PAYROLL_CSV_HEADERS)[number]
+
+/** Folha / Excel header aliases → canonical PAYROLL_CSV_HEADERS. */
+const PAYROLL_HEADER_ALIASES: Record<string, PayrollCsvHeader> = {
+  saida_almoco: 'saida_almoco',
+  'saída_almoço': 'saida_almoco',
+  saida_almoço: 'saida_almoco',
+  'saída_almoco': 'saida_almoco',
+  entrada_almoco: 'entrada_almoco',
+  'entrada_almoço': 'entrada_almoco',
+  saida: 'saida',
+  saída: 'saida',
+}
 
 const REQUIRED_HEADERS_LEGACY = [
   'cargo',
@@ -133,6 +150,14 @@ export interface PayrollRow {
   assistOdontoMes: number | null
   /** Dynamic TiposBeneficios from extractor (auto-classified). */
   benefits: ExtractedBenefit[]
+  /** Quadro col. T — Entrada (HH:MM); optional for 1215 jornadas. */
+  entrada: string | null
+  /** Quadro col. U — Saída Almoço. */
+  saidaAlmoco: string | null
+  /** Quadro col. V — Entrada Almoço. */
+  entradaAlmoco: string | null
+  /** Quadro col. W — Saida. */
+  saida: string | null
 }
 
 export interface PayrollParseIssue {
@@ -176,6 +201,10 @@ export function emptyPayrollExtras(): Pick<
   | 'assistMedicaMes'
   | 'assistOdontoMes'
   | 'benefits'
+  | 'entrada'
+  | 'saidaAlmoco'
+  | 'entradaAlmoco'
+  | 'saida'
 > {
   return {
     codEmpresa: null,
@@ -206,6 +235,10 @@ export function emptyPayrollExtras(): Pick<
     assistMedicaMes: null,
     assistOdontoMes: null,
     benefits: [],
+    entrada: null,
+    saidaAlmoco: null,
+    entradaAlmoco: null,
+    saida: null,
   }
 }
 
@@ -283,11 +316,13 @@ function detectSeparator(headerLine: string): '\t' | ';' | ',' {
 }
 
 function normalizeHeader(h: string): string {
-  return h
+  const raw = h
     .trim()
     .toLowerCase()
     .replace(/^\ufeff/, '')
     .replace(/\s+/g, '_')
+  const aliased = PAYROLL_HEADER_ALIASES[raw]
+  return aliased ?? raw
 }
 
 /**
@@ -648,6 +683,10 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
       assistMedicaMes: resolvedMed,
       assistOdontoMes: resolvedOdonto,
       benefits,
+      entrada: cell(cols, 'entrada') || null,
+      saidaAlmoco: cell(cols, 'saida_almoco') || null,
+      entradaAlmoco: cell(cols, 'entrada_almoco') || null,
+      saida: cell(cols, 'saida') || null,
     })
   }
 

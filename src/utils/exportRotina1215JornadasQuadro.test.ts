@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  TX_INCLUSAO_JORNADAS,
+  TX_INCLUSAO_JORNADAS_ITENS,
+} from './exportRotina1215Jornadas'
+import {
+  buildRotina1215JornadasFromQuadro,
+  crossesMidnight,
+  minutesBetweenClocks,
+  normalizeTwClock,
+  parseQuadroTwRow,
+  type QuadroTwSourceRow,
+} from './exportRotina1215JornadasQuadro'
+
+/** Sample tuples from uploads/Quadro para EC 141.xlsx (aba Massa) — no PII. */
+const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
+  // R2–R3 → JOR-0800-1800
+  {
+    sourceLine: 2,
+    entrada: 0.33333333333333331,
+    saidaAlmoco: 0.5,
+    entradaAlmoco: 0.56666666666666665,
+    saida: 0.75,
+  },
+  {
+    sourceLine: 3,
+    entrada: '08:00',
+    saidaAlmoco: '12:00',
+    entradaAlmoco: '13:36',
+    saida: '18:00',
+  },
+  // R4–R7 → JOR-1000-1900
+  {
+    sourceLine: 4,
+    entrada: '10:00',
+    saidaAlmoco: '14:00',
+    entradaAlmoco: '15:00',
+    saida: '19:00',
+  },
+  {
+    sourceLine: 5,
+    entrada: '10:00',
+    saidaAlmoco: '14:00',
+    entradaAlmoco: '15:00',
+    saida: '19:00',
+  },
+  {
+    sourceLine: 6,
+    entrada: '10:00',
+    saidaAlmoco: '14:00',
+    entradaAlmoco: '15:00',
+    saida: '19:00',
+  },
+  {
+    sourceLine: 7,
+    entrada: '10:00',
+    saidaAlmoco: '14:00',
+    entradaAlmoco: '15:00',
+    saida: '19:00',
+  },
+  // R8–R9 night → JOR-2000-0300
+  {
+    sourceLine: 8,
+    entrada: '20:00',
+    saidaAlmoco: '00:00',
+    entradaAlmoco: '01:00',
+    saida: '03:00',
+  },
+  {
+    sourceLine: 9,
+    entrada: 0.83333333333333337,
+    saidaAlmoco: 0,
+    entradaAlmoco: 4.1666666666666664e-2,
+    saida: 0.125,
+  },
+  // R10–R11 night → JOR-2200-0600
+  {
+    sourceLine: 10,
+    entrada: '22:00',
+    saidaAlmoco: '02:00',
+    entradaAlmoco: '03:00',
+    saida: '06:00',
+  },
+  {
+    sourceLine: 11,
+    entrada: '22:00',
+    saidaAlmoco: '02:00',
+    entradaAlmoco: '03:00',
+    saida: '06:00',
+  },
+  // R12 empty → error
+  { sourceLine: 12 },
+]
+
+describe('exportRotina1215JornadasQuadro', () => {
+  it('normalizes Excel fractions and HH:MM', () => {
+    assert.equal(normalizeTwClock(0.33333333333333331), '08:00')
+    assert.equal(normalizeTwClock(0.5), '12:00')
+    assert.equal(normalizeTwClock(0.56666666666666665), '13:36')
+    assert.equal(normalizeTwClock(0), '00:00')
+    assert.equal(normalizeTwClock('22:00'), '22:00')
+    assert.equal(normalizeTwClock(''), null)
+    assert.equal(normalizeTwClock(null), null)
+  })
+
+  it('wraps night segment durations', () => {
+    assert.equal(minutesBetweenClocks('20:00', '00:00'), 240)
+    assert.equal(minutesBetweenClocks('22:00', '02:00'), 240)
+    assert.equal(minutesBetweenClocks('08:00', '12:00'), 240)
+    assert.ok(
+      crossesMidnight(
+        [
+          { inicio: '20:00', fim: '00:00' },
+          { inicio: '01:00', fim: '03:00' },
+        ],
+        '20:00',
+        '03:00',
+      ),
+    )
+    assert.equal(
+      crossesMidnight(
+        [
+          { inicio: '08:00', fim: '12:00' },
+          { inicio: '13:00', fim: '17:00' },
+        ],
+        '08:00',
+        '17:00',
+      ),
+      false,
+    )
+  })
+
+  it('errors on empty T–W', () => {
+    const r = parseQuadroTwRow({ sourceLine: 12 })
+    assert.equal(r.ok, false)
+    if (!r.ok) assert.match(r.motivo, /vazia/i)
+  })
+
+  it('dedups sample sheet to 4 Cos + empty error; night OplNoturna=1', () => {
+    const built = buildRotina1215JornadasFromQuadro(SAMPLE_QUADRO_ROWS)
+    assert.equal(built.jornadas.length, 4)
+    assert.equal(built.errors.length, 1)
+    assert.equal(built.errors[0]!.sourceLine, 12)
+
+    const byCos = Object.fromEntries(
+      built.jornadas.map((j) => [j.cosIdentificador, j]),
+    )
+    assert.deepEqual(Object.keys(byCos).sort(), [
+      'JOR-0800-1800',
+      'JOR-1000-1900',
+      'JOR-2000-0300',
+      'JOR-2200-0600',
+    ])
+
+    assert.equal(byCos['JOR-0800-1800']!.descricao, '08:00 12:00 13:36 18:00')
+    assert.equal(byCos['JOR-0800-1800']!.hrdTotalHhMmSs, '08:24:00')
+    assert.equal(byCos['JOR-0800-1800']!.oplNoturna, 0)
+    assert.equal(byCos['JOR-0800-1800']!.intervaloAlmocoMin, 96)
+    assert.deepEqual(byCos['JOR-0800-1800']!.originLines, [2, 3])
+
+    assert.equal(byCos['JOR-1000-1900']!.hrdTotalHhMmSs, '08:00:00')
+    assert.equal(byCos['JOR-1000-1900']!.intervaloAlmocoMin, 60)
+    assert.deepEqual(byCos['JOR-1000-1900']!.originLines, [4, 5, 6, 7])
+
+    assert.equal(byCos['JOR-2000-0300']!.oplNoturna, 1)
+    assert.equal(byCos['JOR-2000-0300']!.hrdTotalHhMmSs, '06:00:00')
+    assert.equal(byCos['JOR-2000-0300']!.descricao, '20:00 00:00 01:00 03:00')
+
+    assert.equal(byCos['JOR-2200-0600']!.oplNoturna, 1)
+    assert.equal(byCos['JOR-2200-0600']!.hrdTotalHhMmSs, '07:00:00')
+  })
+
+  it('emits 29752 then 29762; no PII; protocol lists errors', () => {
+    const built = buildRotina1215JornadasFromQuadro(SAMPLE_QUADRO_ROWS)
+    const lines = built.text1215.trim().split('\n').filter(Boolean)
+    const jLines = lines.filter((l) => l.startsWith(`${TX_INCLUSAO_JORNADAS};`))
+    const iLines = lines.filter((l) =>
+      l.startsWith(`${TX_INCLUSAO_JORNADAS_ITENS};`),
+    )
+    assert.equal(jLines.length, 4)
+    assert.equal(iLines.length, 8) // 4 jornadas × 2 items
+    assert.ok(lines.findIndex((l) => l.startsWith('29762;')) === 4)
+    assert.ok(jLines.some((l) => l.includes('JOR-2000-0300') && l.includes('10847;(1)')))
+    assert.ok(!/INSERT/i.test(built.text1215))
+    assert.doesNotMatch(built.text1215, /Claudia|Nayara|Nome/i)
+    assert.doesNotMatch(built.protocolCsv, /Claudia|Nayara/i)
+    assert.match(built.protocolCsv, /erro/)
+    assert.match(built.protocolCsv, /R12/)
+    assert.match(built.protocolCsv, /JOR-0800-1800/)
+  })
+
+  it('integral T+W only (no lunch) → one item', () => {
+    const built = buildRotina1215JornadasFromQuadro([
+      { sourceLine: 1, entrada: '09:00', saida: '14:00' },
+    ])
+    assert.equal(built.jornadas.length, 1)
+    assert.equal(built.jornadas[0]!.descricao, '09:00 14:00')
+    assert.equal(built.jornadas[0]!.itemCount, 1)
+    assert.equal(built.jornadas[0]!.intervaloAlmocoMin, 0)
+    assert.equal(built.jornadas[0]!.hrdTotalHhMmSs, '05:00:00')
+    const lines = built.text1215.trim().split('\n')
+    assert.equal(lines.length, 2)
+  })
+})

@@ -21,6 +21,12 @@ import {
 } from '../engine/display'
 import { downloadAhrHandoff } from '../utils/exportHandoff'
 import { downloadRotina1215Jornadas } from '../utils/exportRotina1215Jornadas'
+import {
+  buildRotina1215JornadasFromQuadro,
+  downloadRotina1215JornadasQuadro,
+  payrollHasQuadroTw,
+  payrollRowsToQuadroTwSource,
+} from '../utils/exportRotina1215JornadasQuadro'
 import { resolveApdataHierarchy } from '../utils/resolveApdataHierarchy'
 import { cnpjDigits } from '../apdata/cnpj'
 import {
@@ -366,9 +372,22 @@ export function ApdataHierarchyView({
     baseCandidates.horarios.map((h) => h.id),
   )
   const [generated, setGenerated] = useState(false)
+  const [acceptQuadroTwAlerts, setAcceptQuadroTwAlerts] = useState(false)
   const [localFilterCnpj, setLocalFilterCnpj] = useState('')
   const [localFilterCc, setLocalFilterCc] = useState('')
   const [localFilterSindicato, setLocalFilterSindicato] = useState('')
+
+  const payrollRows = result.input.payrollRows
+  const hasQuadroTw = useMemo(
+    () => payrollHasQuadroTw(payrollRows),
+    [payrollRows],
+  )
+  const quadroTwPreview = useMemo(() => {
+    if (!payrollRows || !hasQuadroTw) return null
+    return buildRotina1215JornadasFromQuadro(
+      payrollRowsToQuadroTwSource(payrollRows),
+    )
+  }, [payrollRows, hasQuadroTw])
 
   const filterCnpj = filterCnpjProp ?? localFilterCnpj
   const filterCc = filterCcProp ?? localFilterCc
@@ -415,6 +434,7 @@ export function ApdataHierarchyView({
     setSelectedIds(next.horarios.map((h) => h.id))
     setWizardStep(1)
     setGenerated(false)
+    setAcceptQuadroTwAlerts(false)
     // Only clear local (uncontrolled) filters; parent-owned filters stay.
     if (filterCnpjProp === undefined) setLocalFilterCnpj('')
     if (filterCcProp === undefined) setLocalFilterCc('')
@@ -745,6 +765,98 @@ export function ApdataHierarchyView({
               <JornadaPreviewCard key={j.codigo} jornada={j} />
             ))}
           </ul>
+
+          <div className="border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-3">
+            <p className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+              Quadro Folha T–W → 1215 + protocolo
+            </p>
+            <p className="mt-1 text-xs text-[var(--color-muted)]">
+              Gera jornadas novas a partir das colunas Entrada / Saída Almoço /
+              Entrada Almoço / Saida (T–W). Arquivo 1215 + CSV de conferência —
+              sem nomes.
+            </p>
+            {!hasQuadroTw ? (
+              <p className="mt-2 text-xs text-amber-900">
+                Folha sem colunas T–W preenchidas — preencha Entrada…Saida no
+                quadro ou reimporte a planilha com esses campos.
+              </p>
+            ) : quadroTwPreview ? (
+              <div className="mt-2 space-y-2 text-xs text-[var(--color-ink)]">
+                <p>
+                  {quadroTwPreview.jornadas.length} jornada(s) única(s) ·{' '}
+                  {quadroTwPreview.errors.length} erro(s) duro(s)
+                  {quadroTwPreview.softAlerts.length > 0
+                    ? ` · ${quadroTwPreview.softAlerts.length} aviso(s) carga/escala`
+                    : ''}
+                </p>
+                {quadroTwPreview.jornadas.length > 0 ? (
+                  <ul className="space-y-0.5 tabular-nums">
+                    {quadroTwPreview.jornadas.map((j) => (
+                      <li key={j.cosIdentificador}>
+                        {j.cosIdentificador} · {j.descricao} · total{' '}
+                        {j.hrdTotalHhMmSs.slice(0, 5)}
+                        {j.oplNoturna ? ' · noturna' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {quadroTwPreview.errors.length > 0 ? (
+                  <ul className="space-y-0.5 text-amber-900">
+                    {quadroTwPreview.errors.slice(0, 8).map((e) => (
+                      <li key={`err-${e.sourceLine}-${e.motivo}`}>
+                        R{e.sourceLine}: {e.motivo}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {quadroTwPreview.softAlerts.length > 0 ? (
+                  <>
+                    <ul className="space-y-0.5 text-amber-900">
+                      {quadroTwPreview.softAlerts.slice(0, 6).map((a) => (
+                        <li key={`al-${a.sourceLine}-${a.message}`}>
+                          Aviso R{a.sourceLine} ({a.kind}): {a.message}
+                        </li>
+                      ))}
+                    </ul>
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={acceptQuadroTwAlerts}
+                        onChange={(e) =>
+                          setAcceptQuadroTwAlerts(e.target.checked)
+                        }
+                        className="size-4 accent-[var(--color-accent)]"
+                      />
+                      Aceitar avisados (carga/escala) e baixar 1215
+                    </label>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={
+                  !hasQuadroTw ||
+                  !quadroTwPreview ||
+                  quadroTwPreview.jornadas.length === 0 ||
+                  (quadroTwPreview.softAlerts.length > 0 &&
+                    !acceptQuadroTwAlerts)
+                }
+                onClick={() => {
+                  if (!payrollRows) return
+                  downloadRotina1215JornadasQuadro(
+                    payrollRowsToQuadroTwSource(payrollRows),
+                  )
+                }}
+                className="min-h-11 bg-emerald-800 px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                title="Baixa 1215 (29752/29762) + protocolo CSV a partir de T–W — não envia ao ERP"
+              >
+                Baixar 1215 + protocolo (quadro T–W)
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
@@ -924,6 +1036,26 @@ export function ApdataHierarchyView({
                 title="Gera arquivo-texto da rotina 1215 (29752 Jornadas + 29762 Steps) — não envia ao ERP"
               >
                 Baixar Jornadas + Steps (rotina 1215)
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !hasQuadroTw ||
+                  !quadroTwPreview ||
+                  quadroTwPreview.jornadas.length === 0 ||
+                  (quadroTwPreview.softAlerts.length > 0 &&
+                    !acceptQuadroTwAlerts)
+                }
+                onClick={() => {
+                  if (!payrollRows) return
+                  downloadRotina1215JornadasQuadro(
+                    payrollRowsToQuadroTwSource(payrollRows),
+                  )
+                }}
+                className="min-h-11 border border-emerald-800 bg-white px-4 py-2.5 text-sm font-medium text-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+                title="Baixa 1215 + protocolo a partir das colunas T–W do quadro — não envia ao ERP"
+              >
+                Baixar 1215 + protocolo (quadro T–W)
               </button>
               <details className="relative">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center border border-[var(--color-line)] bg-white px-4 py-2.5 text-sm text-[var(--color-muted)]">
