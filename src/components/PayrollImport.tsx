@@ -120,6 +120,8 @@ export function PayrollImport({
         números BR (<code className="text-[11px]">1.234,56</code>). Layout
         legado ou colunas do extrator Aptools (
         <code className="text-[11px]">desc_cargo</code>,{' '}
+        <code className="text-[11px]">sid_cargo</code>/
+        <code className="text-[11px]">cod_cargo</code>,{' '}
         <code className="text-[11px]">massa_salarial_base</code>, …).
       </p>
 

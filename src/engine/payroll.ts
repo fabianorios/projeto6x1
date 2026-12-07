@@ -71,6 +71,10 @@ export type PayrollCsvHeader = (typeof PAYROLL_CSV_HEADERS)[number]
 
 /** Folha / Excel header aliases → canonical PAYROLL_CSV_HEADERS. */
 const PAYROLL_HEADER_ALIASES: Record<string, PayrollCsvHeader> = {
+  // Cargo: Aptools / planilha SID = código; desc_cargo already canonical
+  sid_cargo: 'cod_cargo',
+  id_cargo: 'cod_cargo',
+  codigo_cargo: 'cod_cargo',
   saida_almoco: 'saida_almoco',
   'saída_almoço': 'saida_almoco',
   saida_almoço: 'saida_almoco',
@@ -373,14 +377,30 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     }
   }
 
+  /** cargo | desc_cargo | cod_cargo (incl. alias sid_cargo). */
+  const hasCargoHeader =
+    index.cargo !== undefined ||
+    index.desc_cargo !== undefined ||
+    index.cod_cargo !== undefined
+
   const hasNative =
     index.desc_cargo !== undefined ||
+    index.cod_cargo !== undefined ||
     index.cod_cc !== undefined ||
     index.massa_salarial_base !== undefined ||
     index.qtd_colaboradores !== undefined
 
   if (!hasNative) {
     for (const req of REQUIRED_HEADERS_LEGACY) {
+      if (req === 'cargo') {
+        if (!hasCargoHeader) {
+          issues.push({
+            line: 1,
+            message: 'Cabeçalho obrigatório ausente: cargo',
+          })
+        }
+        continue
+      }
       if (index[req] === undefined) {
         issues.push({
           line: 1,
@@ -393,14 +413,13 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     }
   } else {
     // Native extractor: need cargo-like + cc-like + qty/mass or salario
-    const hasCargo =
-      index.cargo !== undefined || index.desc_cargo !== undefined
     const hasCc =
       index.centro_custo !== undefined || index.cod_cc !== undefined
-    if (!hasCargo) {
+    if (!hasCargoHeader) {
       issues.push({
         line: 1,
-        message: 'Cabeçalho obrigatório ausente: cargo ou desc_cargo',
+        message:
+          'Cabeçalho obrigatório ausente: cargo, desc_cargo ou sid_cargo/cod_cargo',
       })
     }
     if (!hasCc) {
@@ -427,7 +446,10 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     const cols = splitCsvLine(lines[li], separator)
 
     const cargo =
-      cell(cols, 'cargo') || cell(cols, 'desc_cargo') || 'NAO_INFORMADO'
+      cell(cols, 'cargo') ||
+      cell(cols, 'desc_cargo') ||
+      cell(cols, 'cod_cargo') ||
+      'NAO_INFORMADO'
     const centroCusto =
       cell(cols, 'centro_custo') || cell(cols, 'cod_cc') || 'SEM_CC'
 

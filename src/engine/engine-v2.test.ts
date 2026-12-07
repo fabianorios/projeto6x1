@@ -267,6 +267,55 @@ describe('payroll CSV backward-compat + extractor columns', () => {
     assert.equal(rows[0].descCc, null)
   })
 
+  it('accepts sid_cargo (código) + desc_cargo as cargo (legacy-shaped sheet)', () => {
+    const csv = [
+      'sid_cargo;desc_cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo;quantidade',
+      '3;Operador de Caixa;2200;220;44;10103;2',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(issues.length, 0, JSON.stringify(issues))
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.cargo, 'Operador de Caixa')
+    assert.equal(rows[0]!.descCargo, 'Operador de Caixa')
+    assert.equal(rows[0]!.codCargo, '3')
+    assert.equal(rows[0]!.centroCusto, '10103')
+  })
+
+  it('accepts sid_cargo alone as cargo when desc_cargo is absent', () => {
+    const csv = [
+      'sid_cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo;quantidade',
+      '3;2200;220;44;10103;1',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(issues.length, 0, JSON.stringify(issues))
+    assert.equal(rows[0]!.cargo, '3')
+    assert.equal(rows[0]!.codCargo, '3')
+    assert.equal(rows[0]!.descCargo, null)
+  })
+
+  it('accepts native sheet with only cod_cargo (no desc_cargo)', () => {
+    const csv = [
+      'cod_cargo;cod_cc;qtd_colaboradores;massa_salarial_base;carga_semanal_atual;escala_atual',
+      '10;CC-01;2;4.400,00;44;6x1',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(issues.length, 0, JSON.stringify(issues))
+    assert.equal(rows[0]!.cargo, '10')
+    assert.equal(rows[0]!.codCargo, '10')
+    assert.equal(rows[0]!.centroCusto, 'CC-01')
+  })
+
+  it('keeps literal cargo header working (backward compatible)', () => {
+    const csv = [
+      'cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo',
+      'Auxiliar;1980;220;44;Loja-02',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(issues.length, 0, JSON.stringify(issues))
+    assert.equal(rows[0]!.cargo, 'Auxiliar')
+    assert.equal(rows[0]!.codCargo, null)
+  })
+
   it('parses sindicato + HMV carga_horaria_mensal columns (Etapa 5)', () => {
     const csv = [
       'cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo;quantidade;escala_atual;cod_sindicato;nome_sindicato;cnpj_sindicato',
