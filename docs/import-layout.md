@@ -4,11 +4,13 @@ Separador: `;` (ponto e vírgula) ou `,` (vírgula). Encoding: UTF-8 ou Windows-
 
 Também aceita colunas do extrator Aptools (`docs/apdata-extractor.sql`): `desc_cargo`, `cod_cc`, `desc_cc` (opcional — descrição do CC via `CCU_D1sCentroCusto`), `qtd_colaboradores`, `massa_salarial_base`, `vr_dia_medio`, `vt_dia_medio`, `dias_trabalho_mes_atual`, etc. Use o modal **Extrair via Aptools** no wizard para copiar a query MSSQL|Oracle.
 
+**Cargo:** além de `cargo`, aceita `desc_cargo` (descrição) e `sid_cargo` / `cod_cargo` (código; `sid_cargo` é alias de `cod_cargo`). Preferência do rótulo: `cargo` → `desc_cargo` → código.
+
 ## Colunas obrigatórias
 
 | Coluna | Tipo | Exemplo | Notas |
 |--------|------|---------|--------|
-| `cargo` | texto | Operador de caixa | |
+| `cargo` | texto | Operador de caixa | Ou `desc_cargo` e/ou `sid_cargo`/`cod_cargo` |
 | `salario` | número | 2200.00 | Mensal, bruto; use `.` decimal |
 | `carga_horaria_mensal` | número | 220 | Horas/mês contratadas |
 | `carga_horaria_semanal` | número | 44 | Horas/semana |
