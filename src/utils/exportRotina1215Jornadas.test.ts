@@ -88,15 +88,15 @@ describe('exportRotina1215Jornadas', () => {
     assert.equal(lines.length, 3) // 1 jornada + 2 itens
     assert.equal(
       lines[0],
-      '29752;120531;(JOR-0900-1800)45025;(09:00–13:00 / 14:00–18:00)116457;(08:00:00)10808;(1)126242;(0)10847;(0)',
+      '29752;45020;(1)120531;(JOR-0900-1800)45025;(09:00–13:00 / 14:00–18:00)116457;(08:00:00)10808;(1)126242;(0)10847;(0)',
     )
     assert.equal(
       lines[1],
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-0900-1800)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(09:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(13:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(09:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(13:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
     )
     assert.equal(
       lines[2],
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-0900-1800)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(14:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(18:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(14:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(18:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
     )
     assert.ok(!/INSERT/i.test(text))
     assert.ok(!/JOR-ALM-/i.test(text))
@@ -182,14 +182,14 @@ describe('exportRotina1215Jornadas', () => {
     assert.equal(jLines.length, 2)
     assert.equal(iLines.length, 4) // 2 work steps × 2 tiles
     assert.deepEqual(jLines, [
-      '29752;120531;(JOR-0900-1700)45025;(09:00–12:30 / 13:30–17:00)116457;(07:00:00)10808;(1)126242;(0)10847;(0)',
-      '29752;120531;(JOR-1300-2100)45025;(13:00–16:30 / 17:30–21:00)116457;(07:00:00)10808;(1)126242;(0)10847;(0)',
+      '29752;45020;(1)120531;(JOR-0900-1700)45025;(09:00–12:30 / 13:30–17:00)116457;(07:00:00)10808;(1)126242;(0)10847;(0)',
+      '29752;45020;(2)120531;(JOR-1300-2100)45025;(13:00–16:30 / 17:30–21:00)116457;(07:00:00)10808;(1)126242;(0)10847;(0)',
     ])
     assert.deepEqual(iLines, [
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-0900-1700)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(09:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(12:30:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-0900-1700)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(13:30:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(17:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-1300-2100)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(13:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(16:30:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
-      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(JOR-1300-2100)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(17:30:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(21:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(09:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(12:30:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(13:30:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(17:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(2)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(13:00:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(16:30:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(1)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
+      `29762;${JORNADAS_ITENS_1215_CAMPOS.cdiJornada.id};(2)${JORNADAS_ITENS_1215_CAMPOS.cdiTipoJornada.id};(1)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoInicio.id};(17:30:00)${JORNADAS_ITENS_1215_CAMPOS.hrdHoraMinutoFim.id};(21:00:00)${JORNADAS_ITENS_1215_CAMPOS.nuiOrdem.id};(2)${JORNADAS_ITENS_1215_CAMPOS.oplDesativado.id};(0)`,
     ])
     // All 29752 before 29762
     const firstItemIdx = lines.findIndex((l) =>

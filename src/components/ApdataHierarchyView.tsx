@@ -22,11 +22,13 @@ import {
 import { downloadAhrHandoff } from '../utils/exportHandoff'
 import { downloadRotina1215Jornadas } from '../utils/exportRotina1215Jornadas'
 import {
+  assignSequentialJornadaIds,
   buildRotina1215JornadasFromQuadro,
   downloadRotina1215JornadasQuadro,
   payrollHasQuadroTw,
   payrollRowsToQuadroTwSource,
   quadroTwAlertsAccepted,
+  quadroTwJornadaIdsReady,
   type QuadroTwRowStatus,
 } from '../utils/exportRotina1215JornadasQuadro'
 import { resolveApdataHierarchy } from '../utils/resolveApdataHierarchy'
@@ -378,6 +380,11 @@ export function ApdataHierarchyView({
   const [quadroTwAlertChecks, setQuadroTwAlertChecks] = useState<
     Record<number, boolean>
   >({})
+  /** CdiJornada por Cos eSocial (JOR-HHMM-HHMM). */
+  const [quadroTwJornadaIds, setQuadroTwJornadaIds] = useState<
+    Record<string, string>
+  >({})
+  const [quadroTwIdInicial, setQuadroTwIdInicial] = useState('')
   const [localFilterCnpj, setLocalFilterCnpj] = useState('')
   const [localFilterCc, setLocalFilterCc] = useState('')
   const [localFilterSindicato, setLocalFilterSindicato] = useState('')
@@ -391,28 +398,44 @@ export function ApdataHierarchyView({
     () => (payrollRows ? payrollRowsToQuadroTwSource(payrollRows) : []),
     [payrollRows],
   )
-  const quadroTwPreview = useMemo(() => {
-    if (!hasQuadroTw || quadroTwSource.length === 0) return null
-    return buildRotina1215JornadasFromQuadro(quadroTwSource)
-  }, [quadroTwSource, hasQuadroTw])
-
   const quadroTwDownloadOpts = useMemo(
     () => ({
       acceptAllAlerts: acceptQuadroTwAlerts,
       acceptedAlertLines: Object.entries(quadroTwAlertChecks)
         .filter(([, v]) => v)
         .map(([k]) => Number(k)),
+      jornadaIdBySuggestedCos: quadroTwJornadaIds,
     }),
-    [acceptQuadroTwAlerts, quadroTwAlertChecks],
+    [acceptQuadroTwAlerts, quadroTwAlertChecks, quadroTwJornadaIds],
   )
+  const quadroTwPreview = useMemo(() => {
+    if (!hasQuadroTw || quadroTwSource.length === 0) return null
+    return buildRotina1215JornadasFromQuadro(
+      quadroTwSource,
+      quadroTwDownloadOpts,
+    )
+  }, [quadroTwSource, hasQuadroTw, quadroTwDownloadOpts])
 
   const canDownloadQuadroTw1215 = useMemo(() => {
     if (!quadroTwPreview || quadroTwPreview.jornadas.length === 0) return false
+    if (!quadroTwJornadaIdsReady(quadroTwPreview.jornadas)) return false
     return quadroTwAlertsAccepted(
       quadroTwPreview.conferenceRows,
       quadroTwDownloadOpts,
     )
   }, [quadroTwPreview, quadroTwDownloadOpts])
+
+  function applyQuadroTwIdInicial() {
+    if (!quadroTwPreview) return
+    const start = Number(quadroTwIdInicial.trim())
+    if (!Number.isInteger(start) || start < 1) return
+    const ordered = quadroTwPreview.jornadas.map((j) => j.cosIdentificador)
+    setQuadroTwJornadaIds(assignSequentialJornadaIds(ordered, start))
+  }
+
+  function setQuadroTwIdForCos(cos: string, value: string) {
+    setQuadroTwJornadaIds((prev) => ({ ...prev, [cos]: value }))
+  }
 
   function statusPillClass(status: QuadroTwRowStatus): string {
     if (status === 'ok') {
@@ -470,6 +493,9 @@ export function ApdataHierarchyView({
     setWizardStep(1)
     setGenerated(false)
     setAcceptQuadroTwAlerts(false)
+    setQuadroTwAlertChecks({})
+    setQuadroTwJornadaIds({})
+    setQuadroTwIdInicial('')
     // Only clear local (uncontrolled) filters; parent-owned filters stay.
     if (filterCnpjProp === undefined) setLocalFilterCnpj('')
     if (filterCcProp === undefined) setLocalFilterCc('')
@@ -808,9 +834,11 @@ export function ApdataHierarchyView({
                   Quadro de conferência T–W → 1215 + protocolo
                 </p>
                 <p className="mt-1 text-xs text-[var(--color-muted)]">
-                  Conferência por linha/Cos a partir de Entrada…Saida (T–W) e
-                  Dias de Folga (X). Divergências em verde. 1215 só com jornadas
-                  válidas; erros ficam no protocolo — sem nomes.
+                  Conferência por linha a partir de Entrada…Saida (T–W) e Dias de
+                  Folga (X). Informe o <span className="font-medium">ID da jornada</span>{' '}
+                  (CdiJornada) — vínculo 29752↔29762. Cos eSocial permanece{' '}
+                  <span className="font-mono">JOR-HHMM-HHMM</span>. Divergências
+                  em verde; erros no protocolo — sem nomes.
                 </p>
               </div>
               {quadroTwPreview ? (
@@ -846,16 +874,43 @@ export function ApdataHierarchyView({
                   item(ns) 29762
                 </p>
                 <p className="text-[11px] text-[var(--color-muted)]">
-                  Esperado: ≥ 2 folgas/semana na coluna X. Alerta não bloqueia o
-                  1215 (marque o check). Só T–W vazio/inválido fica fora do
-                  arquivo.
+                  Esperado: ≥ 2 folgas/semana na coluna X. Alerta de folgas/carga
+                  não bloqueia o 1215 (marque o check). ID da jornada vazio,
+                  inválido ou duplicado bloqueia até corrigir. Só T–W
+                  vazio/inválido fica fora do arquivo.
                 </p>
+                <div className="flex flex-wrap items-end gap-2 rounded border border-[var(--color-line)] bg-white px-2 py-2">
+                  <label className="flex flex-col gap-0.5 text-[10px] tracking-wide text-[var(--color-muted)] uppercase">
+                    ID inicial
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      value={quadroTwIdInicial}
+                      onChange={(e) => setQuadroTwIdInicial(e.target.value)}
+                      placeholder="ex. 1001"
+                      className="min-h-9 w-28 border border-[var(--color-line)] px-2 text-sm text-[var(--color-ink)] tabular-nums"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={applyQuadroTwIdInicial}
+                    className="min-h-9 border border-emerald-800 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900"
+                    title="Preenche CdiJornada sequencial por Cos único"
+                  >
+                    Numeração sequencial
+                  </button>
+                </div>
                 <div className="overflow-x-auto border border-[var(--color-line)]">
                   <table className="min-w-full border-collapse text-left text-[11px]">
                     <thead className="bg-white text-[10px] tracking-wide text-[var(--color-muted)] uppercase">
                       <tr>
                         <th className="px-2 py-1.5 font-semibold">Check</th>
                         <th className="px-2 py-1.5 font-semibold">Linha</th>
+                        <th className="px-2 py-1.5 font-semibold">
+                          ID da jornada
+                        </th>
                         <th className="px-2 py-1.5 font-semibold">Cos</th>
                         <th className="px-2 py-1.5 font-semibold">
                           Descrição T–W
@@ -873,6 +928,8 @@ export function ApdataHierarchyView({
                     <tbody>
                       {quadroTwPreview.conferenceRows.map((r) => {
                         const diverge = r.status !== 'ok'
+                        const softOnly =
+                          r.status === 'alerta' && !r.idJornadaErro
                         return (
                           <tr
                             key={r.linha}
@@ -883,7 +940,7 @@ export function ApdataHierarchyView({
                             }
                           >
                             <td className="px-2 py-1.5 align-middle">
-                              {r.status === 'alerta' ? (
+                              {softOnly ? (
                                 <input
                                   type="checkbox"
                                   aria-label={`Aceitar aviso ${r.linha}`}
@@ -899,7 +956,7 @@ export function ApdataHierarchyView({
                                   }
                                   className="size-4 accent-emerald-700"
                                 />
-                              ) : r.status === 'erro' ? (
+                              ) : r.status === 'erro' || r.idJornadaErro ? (
                                 <span className="text-[var(--color-muted)]">
                                   —
                                 </span>
@@ -911,6 +968,31 @@ export function ApdataHierarchyView({
                             </td>
                             <td className="px-2 py-1.5 tabular-nums font-medium">
                               {r.linha}
+                            </td>
+                            <td className="px-2 py-1.5">
+                              {r.cos !== '—' ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  aria-label={`ID da jornada ${r.linha}`}
+                                  value={
+                                    quadroTwJornadaIds[r.cos] ?? r.idJornada
+                                  }
+                                  onChange={(e) =>
+                                    setQuadroTwIdForCos(r.cos, e.target.value)
+                                  }
+                                  placeholder="Cdi…"
+                                  className={`min-h-8 w-20 border px-1.5 font-mono text-[11px] tabular-nums ${
+                                    r.idJornadaErro
+                                      ? 'border-amber-700 bg-amber-50'
+                                      : 'border-[var(--color-line)] bg-white'
+                                  }`}
+                                />
+                              ) : (
+                                <span className="text-[var(--color-muted)]">
+                                  —
+                                </span>
+                              )}
                             </td>
                             <td className="px-2 py-1.5 font-mono text-[10px]">
                               {r.cos}
@@ -991,7 +1073,9 @@ export function ApdataHierarchyView({
               <p className="mt-2 text-[11px] text-[var(--color-muted)]">
                 {quadroTwPreview.jornadas.length === 0
                   ? 'Nenhuma jornada válida para emitir 1215 — baixe o protocolo e corrija T–W.'
-                  : 'Marque o check das linhas com alerta (ou “Aceitar todos os avisados”) para emitir o 1215. Linhas com erro ficam só no protocolo.'}
+                  : !quadroTwJornadaIdsReady(quadroTwPreview.jornadas)
+                    ? 'Preencha o ID da jornada (CdiJornada) em cada Cos — inteiro positivo e único — ou use “ID inicial” + numeração sequencial.'
+                    : 'Marque o check das linhas com alerta (ou “Aceitar todos os avisados”) para emitir o 1215. Linhas com erro ficam só no protocolo.'}
               </p>
             ) : null}
           </div>

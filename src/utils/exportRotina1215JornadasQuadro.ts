@@ -26,10 +26,17 @@ import {
 } from './exportRotina1215Jornadas'
 
 export const ROTINA_1215_JORNADAS_QUADRO_LAYOUT_VERSION =
-  'turnocheck-rotina-1215-jornadas-quadro-tw-v2' as const
+  'turnocheck-rotina-1215-jornadas-quadro-tw-v3' as const
 
 /** Esperado: ≥ 2 folgas/semana na coluna X. */
 export const FOLGAS_ESPERADAS_MIN = 2
+
+/**
+ * ID da jornada = inteiro positivo (JOR_CdiJornada / JOI_CdiJornada).
+ * Cos eSocial (JOR-HHMM-HHMM) continua em JOR_CosIdentificadorTabela.
+ */
+const POSITIVE_JORNADA_ID_RE = /^[1-9]\d{0,9}$/
+const MAX_CDI_JORNADA = 2_147_483_647
 
 /** One Folha/quadro row with optional T–W clocks (HH:MM or Excel fraction). */
 export interface QuadroTwSourceRow {
@@ -77,7 +84,10 @@ export type QuadroTwRowStatus = 'ok' | 'alerta' | 'erro'
 export interface QuadroTwConferenceRow {
   linha: string
   sourceLine: number
+  /** Cos eSocial `JOR-HHMM-HHMM` (JOR_CosIdentificadorTabela). */
   cos: string
+  /** JOR_CdiJornada informado pelo usuário (mesmo Cos-grupo). */
+  idJornada: string
   descricao: string
   carga: string
   noturna: string
@@ -86,10 +96,15 @@ export interface QuadroTwConferenceRow {
   status: QuadroTwRowStatus
   divergencia: string
   softAlerts: QuadroTwSoftAlert[]
+  idJornadaErro?: string
 }
 
 export interface QuadroTwJornadaBuilt {
+  /** JOR_CosIdentificadorTabela — eSocial (`JOR-HHMM-HHMM`, ≤30). */
   cosIdentificador: string
+  /** JOR_CdiJornada / JOI_CdiJornada (inteiro positivo do usuário). */
+  idJornada: string
+  cdiJornada: number
   descricao: string
   hrdTotalHhMmSs: string
   totalMinutes: number
@@ -100,6 +115,7 @@ export interface QuadroTwJornadaBuilt {
   workPeriods: readonly { ordem: number; inicio: string; fim: string }[]
   originLines: number[]
   softAlerts: QuadroTwSoftAlert[]
+  idJornadaErro?: string
 }
 
 export interface QuadroTwProtocolOptions {
@@ -107,6 +123,13 @@ export interface QuadroTwProtocolOptions {
   acceptedAlertLines?: readonly number[]
   /** Aceitar todos os avisados de uma vez. */
   acceptAllAlerts?: boolean
+  /**
+   * CdiJornada por Cos eSocial `JOR-HHMM-HHMM`.
+   * Inteiro positivo → 29752 campo 45020 e 29762 campo 45055.
+   */
+  jornadaIdBySuggestedCos?: Readonly<Record<string, string>>
+  /** CdiJornada já existentes no ERP (quando souber) — soft alerta de colisão. */
+  reservedJornadaIds?: readonly string[]
 }
 
 export interface QuadroTwJornadasBuildResult {
@@ -214,6 +237,76 @@ export function cosFromOuterClocks(t: string, w: string): string {
   const th = t.replace(':', '')
   const wh = w.replace(':', '')
   return truncate(`JOR-${th}-${wh}`, 30)
+}
+
+/**
+ * Valida CdiJornada — inteiro positivo (1…2^31−1).
+ */
+export function parsePositiveJornadaId(
+  raw: string | null | undefined,
+): { ok: true; id: string; cdi: number } | { ok: false; motivo: string } {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    return {
+      ok: false,
+      motivo: 'ID da jornada vazio — informe um inteiro positivo (CdiJornada)',
+    }
+  }
+  if (!POSITIVE_JORNADA_ID_RE.test(s)) {
+    return {
+      ok: false,
+      motivo:
+        'ID da jornada inválido — use inteiro positivo (sem zero à esquerda)',
+    }
+  }
+  const cdi = Number(s)
+  if (!Number.isSafeInteger(cdi) || cdi < 1 || cdi > MAX_CDI_JORNADA) {
+    return {
+      ok: false,
+      motivo: `ID da jornada fora do intervalo 1…${MAX_CDI_JORNADA}`,
+    }
+  }
+  return { ok: true, id: s, cdi }
+}
+
+/**
+ * Numeração sequencial a partir de `startId` para Cos eSocial únicos (ordem estável).
+ */
+export function assignSequentialJornadaIds(
+  suggestedCosOrdered: readonly string[],
+  startId: number,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!Number.isInteger(startId) || startId < 1) return out
+  let next = startId
+  const seen = new Set<string>()
+  for (const cos of suggestedCosOrdered) {
+    if (!cos || seen.has(cos)) continue
+    seen.add(cos)
+    out[cos] = String(next)
+    next += 1
+  }
+  return out
+}
+
+/** Resolve CdiJornada a partir do mapa de IDs do usuário (chave = Cos eSocial). */
+export function resolveJornadaEmitId(
+  cosESocial: string,
+  opts?: QuadroTwProtocolOptions,
+): { id: string; cdi: number; erro?: string; reserved?: boolean } {
+  const raw = opts?.jornadaIdBySuggestedCos?.[cosESocial]
+  const parsed = parsePositiveJornadaId(raw)
+  if (!parsed.ok) {
+    return { id: '', cdi: 0, erro: parsed.motivo }
+  }
+  const reserved = (opts?.reservedJornadaIds ?? []).some(
+    (r) => String(r).trim() === parsed.id,
+  )
+  return {
+    id: parsed.id,
+    cdi: parsed.cdi,
+    reserved: reserved || undefined,
+  }
 }
 
 export function descricaoFromClocks(clocks: QuadroTwNormalizedClocks): string {
@@ -416,7 +509,11 @@ function toRotina1215Rows(
   jornadaRows: Rotina1215JornadaRow[]
   itemRows: Rotina1215JornadaItemRow[]
 } {
-  const jornadaRows: Rotina1215JornadaRow[] = jornadas.map((j) => ({
+  const emitible = jornadas.filter(
+    (j) => j.cdiJornada > 0 && !j.idJornadaErro,
+  )
+  const jornadaRows: Rotina1215JornadaRow[] = emitible.map((j) => ({
+    cdiJornada: j.cdiJornada,
     cosIdentificador: j.cosIdentificador,
     d1sJornada: j.descricao,
     hrdTotalHhMmSs: j.hrdTotalHhMmSs,
@@ -435,7 +532,7 @@ function toRotina1215Rows(
   for (const j of jornadaRows) {
     for (const p of j.workPeriods) {
       itemRows.push({
-        jornadaCos: j.cosIdentificador,
+        cdiJornada: j.cdiJornada,
         cdiTipoJornada: TIPO_JORNADA_TRABALHO,
         hrdInicioHhMmSs: clockToHhMmSs(p.inicio),
         hrdFimHhMmSs: clockToHhMmSs(p.fim),
@@ -450,6 +547,7 @@ function toRotina1215Rows(
 function jornadaRowToCampos(row: Rotina1215JornadaRow): Rotina1215CampoValor[] {
   const C = JORNADAS_1215_CAMPOS
   return [
+    { id: C.cdiJornada.id, valor: String(row.cdiJornada) },
     { id: C.cosIdentificadorTabela.id, valor: row.cosIdentificador },
     { id: C.d1sJornada.id, valor: row.d1sJornada },
     { id: C.hrdTotalHorasPrevistasTrab.id, valor: row.hrdTotalHhMmSs },
@@ -465,7 +563,7 @@ function jornadaRowToCampos(row: Rotina1215JornadaRow): Rotina1215CampoValor[] {
 function itemRowToCampos(row: Rotina1215JornadaItemRow): Rotina1215CampoValor[] {
   const C = JORNADAS_ITENS_1215_CAMPOS
   return [
-    { id: C.cdiJornada.id, valor: row.jornadaCos },
+    { id: C.cdiJornada.id, valor: String(row.cdiJornada) },
     { id: C.cdiTipoJornada.id, valor: String(row.cdiTipoJornada) },
     { id: C.hrdHoraMinutoInicio.id, valor: row.hrdInicioHhMmSs },
     { id: C.hrdHoraMinutoFim.id, valor: row.hrdFimHhMmSs },
@@ -477,8 +575,10 @@ function itemRowToCampos(row: Rotina1215JornadaItemRow): Rotina1215CampoValor[] 
 export function buildRotina1215TextFromQuadroJornadas(
   jornadas: readonly QuadroTwJornadaBuilt[],
 ): string {
-  if (jornadas.length === 0) return ''
+  // Soft gate: qualquer ID inválido/duplicado no lote → não emitir 1215 parcial.
+  if (!quadroTwJornadaIdsReady(jornadas)) return ''
   const { jornadaRows, itemRows } = toRotina1215Rows(jornadas)
+  if (jornadaRows.length === 0) return ''
   const lines = [
     ...jornadaRows.map((r) =>
       buildLinhaInclusao1215(TX_INCLUSAO_JORNADAS, jornadaRowToCampos(r)),
@@ -524,6 +624,7 @@ export function buildQuadroTwProtocolCsv(
 ): string {
   const header = [
     'secao',
+    'id_jornada',
     'cos',
     'descricao',
     'total_hhmmss',
@@ -548,11 +649,21 @@ export function buildQuadroTwProtocolCsv(
     const rowAlerts = j.originLines.flatMap(
       (n) => alertsByLine.get(n) ?? [],
     )
-    const kinds = [...new Set(rowAlerts.map((a) => a.kind))].join('|')
-    const motivo = rowAlerts.map(formatAlertWithLine).join('; ')
+    const idErr = j.idJornadaErro
+    const kinds = [
+      ...new Set([
+        ...rowAlerts.map((a) => a.kind),
+        ...(idErr ? (['id_jornada'] as const) : []),
+      ]),
+    ].join('|')
+    const motivoParts = [
+      ...rowAlerts.map(formatAlertWithLine),
+      ...(idErr ? [idErr] : []),
+    ]
     lines.push(
       [
         'jornada',
+        csvEscape(j.idJornada),
         csvEscape(j.cosIdentificador),
         csvEscape(j.descricao),
         j.hrdTotalHhMmSs,
@@ -561,7 +672,7 @@ export function buildQuadroTwProtocolCsv(
         String(j.itemCount),
         csvEscape(j.originLines.map((n) => `R${n}`).join(';')),
         kinds,
-        csvEscape(motivo),
+        csvEscape(motivoParts.join('; ')),
         csvEscape(validationMark(j.originLines, rowAlerts, opts)),
       ].join(','),
     )
@@ -632,6 +743,7 @@ function conferenceDivergencia(
 
 /**
  * Build NEW jornadas from quadro T–W rows: dedup by tuple, 1215 + protocol.
+ * CdiJornada vem de `opts.jornadaIdBySuggestedCos` (por Cos eSocial).
  */
 export function buildRotina1215JornadasFromQuadro(
   rows: readonly QuadroTwSourceRow[],
@@ -644,6 +756,7 @@ export function buildRotina1215JornadasFromQuadro(
     string,
     {
       clocks: QuadroTwNormalizedClocks
+      cos: string
       originLines: number[]
       softAlerts: QuadroTwSoftAlert[]
     }
@@ -662,6 +775,7 @@ export function buildRotina1215JornadasFromQuadro(
         linha: `R${row.sourceLine}`,
         sourceLine: row.sourceLine,
         cos: '—',
+        idJornada: '',
         descricao: '—',
         carga: '—',
         noturna: '—',
@@ -689,20 +803,48 @@ export function buildRotina1215JornadasFromQuadro(
     )
       ? 1
       : 0
-    const status: QuadroTwRowStatus = rowAlerts.length > 0 ? 'alerta' : 'ok'
+    const cos = cosFromOuterClocks(parsed.clocks.t, parsed.clocks.w)
+    const idResolved = resolveJornadaEmitId(cos, opts)
+    const status: QuadroTwRowStatus =
+      idResolved.erro || rowAlerts.length > 0
+        ? idResolved.erro
+          ? 'alerta'
+          : 'alerta'
+        : 'ok'
+    // Missing ID is soft (alerta) — blocks 1215 until filled; not hard T–W error.
+    const divergenciaParts = conferenceDivergencia(
+      status,
+      null,
+      rowAlerts,
+      folgas.empty,
+    )
+    const divergencia = idResolved.erro
+      ? divergenciaParts === '—'
+        ? idResolved.erro
+        : `${divergenciaParts} · ${idResolved.erro}`
+      : idResolved.reserved
+        ? divergenciaParts === '—'
+          ? `CdiJornada ${idResolved.id} pode colidir com cadastro existente`
+          : `${divergenciaParts} · CdiJornada ${idResolved.id} pode colidir com cadastro existente`
+        : divergenciaParts
 
     conferenceRows.push({
       linha: `R${row.sourceLine}`,
       sourceLine: row.sourceLine,
-      cos: cosFromOuterClocks(parsed.clocks.t, parsed.clocks.w),
+      cos,
+      idJornada: idResolved.id,
       descricao: descricaoFromClocks(parsed.clocks),
       carga: cargaDisplay(totalMin),
       noturna: oplNoturna ? 'Sim' : 'Não',
       folgas: folgas.label,
       nFolgas: folgas.n,
-      status,
-      divergencia: conferenceDivergencia(status, null, rowAlerts, folgas.empty),
+      status:
+        idResolved.erro || idResolved.reserved || rowAlerts.length > 0
+          ? 'alerta'
+          : 'ok',
+      divergencia,
       softAlerts: rowAlerts,
+      idJornadaErro: idResolved.erro,
     })
 
     const key = tupleKey(parsed.clocks)
@@ -713,10 +855,22 @@ export function buildRotina1215JornadasFromQuadro(
     } else {
       byTuple.set(key, {
         clocks: parsed.clocks,
+        cos,
         originLines: [row.sourceLine],
         softAlerts: [...rowAlerts],
       })
     }
+  }
+
+  // Detect duplicate CdiJornada across unique Cos groups.
+  const idOwners = new Map<string, string>()
+  const duplicateIds = new Set<string>()
+  for (const entry of byTuple.values()) {
+    const resolved = resolveJornadaEmitId(entry.cos, opts)
+    if (!resolved.id) continue
+    const prev = idOwners.get(resolved.id)
+    if (prev && prev !== entry.cos) duplicateIds.add(resolved.id)
+    else idOwners.set(resolved.id, entry.cos)
   }
 
   const jornadas: QuadroTwJornadaBuilt[] = []
@@ -730,8 +884,18 @@ export function buildRotina1215JornadasFromQuadro(
     )
       ? 1
       : 0
+    const resolved = resolveJornadaEmitId(entry.cos, opts)
+    let idErro = resolved.erro
+    if (!idErro && resolved.id && duplicateIds.has(resolved.id)) {
+      idErro = `ID da jornada ${resolved.id} duplicado no lote`
+    }
+    if (!idErro && resolved.reserved) {
+      idErro = `CdiJornada ${resolved.id} pode colidir com cadastro existente`
+    }
     jornadas.push({
-      cosIdentificador: cosFromOuterClocks(entry.clocks.t, entry.clocks.w),
+      cosIdentificador: entry.cos,
+      idJornada: resolved.id,
+      cdiJornada: idErro ? 0 : resolved.cdi,
       descricao: descricaoFromClocks(entry.clocks),
       hrdTotalHhMmSs: horasDiaToHhMmSs(totalMin / 60),
       totalMinutes: totalMin,
@@ -742,7 +906,23 @@ export function buildRotina1215JornadasFromQuadro(
       workPeriods: periods,
       originLines: [...entry.originLines].sort((a, b) => a - b),
       softAlerts: entry.softAlerts,
+      idJornadaErro: idErro,
     })
+  }
+
+  // Propagate id errors / dupes onto conference rows of the same Cos.
+  const erroByCos = new Map(
+    jornadas.map((j) => [j.cosIdentificador, j.idJornadaErro] as const),
+  )
+  for (const row of conferenceRows) {
+    if (row.cos === '—') continue
+    const idErro = erroByCos.get(row.cos)
+    if (idErro && idErro !== row.idJornadaErro) {
+      row.idJornadaErro = idErro
+      row.status = 'alerta'
+      row.divergencia =
+        row.divergencia === '—' ? idErro : `${row.divergencia} · ${idErro}`
+    }
   }
 
   jornadas.sort((a, b) => a.cosIdentificador.localeCompare(b.cosIdentificador))
@@ -768,11 +948,21 @@ export function quadroTwAlertsAccepted(
   conferenceRows: readonly QuadroTwConferenceRow[],
   opts?: QuadroTwProtocolOptions,
 ): boolean {
-  const alertRows = conferenceRows.filter((r) => r.status === 'alerta')
+  const alertRows = conferenceRows.filter(
+    (r) => r.status === 'alerta' && !r.idJornadaErro,
+  )
   if (alertRows.length === 0) return true
   if (opts?.acceptAllAlerts) return true
   const accepted = new Set(opts?.acceptedAlertLines ?? [])
   return alertRows.every((r) => accepted.has(r.sourceLine))
+}
+
+/** True when every unique jornada has a valid unique CdiJornada. */
+export function quadroTwJornadaIdsReady(
+  jornadas: readonly QuadroTwJornadaBuilt[],
+): boolean {
+  if (jornadas.length === 0) return false
+  return jornadas.every((j) => j.cdiJornada > 0 && !j.idJornadaErro)
 }
 
 /** Map Folha PayrollRow → quadro T–W source (when columns present). */

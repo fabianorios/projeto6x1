@@ -43,8 +43,16 @@ export const TIPO_JORNADA_TRABALHO = 1 as const
 
 /**
  * Campos emitidos na inclusão 29752 (tabela 6510).
+ * Vínculo pai/filho = CdiJornada (45020), não Cos.
+ * Cos (120531) = IdentificadorTabela / eSocial (varchar 30).
  */
 export const JORNADAS_1215_CAMPOS = {
+  cdiJornada: {
+    id: 45020,
+    tecnico: 'JOR_CdiJornada',
+    literal: 'Jornada',
+    obrigatorio: true,
+  },
   cosIdentificadorTabela: {
     id: 120531,
     tecnico: 'JOR_CosIdentificadorTabela',
@@ -86,7 +94,7 @@ export const JORNADAS_1215_CAMPOS = {
 /**
  * Campos emitidos na inclusão 29762 (tabela 6515).
  * JOI_CdiJornadaItem (45050) não emitido — PK na efetiva.
- * JOI_CdiJornada recebe o CosIdentificador da jornada pai (lookup Aptools).
+ * JOI_CdiJornada (45055) = JOR_CdiJornada numérico do pai (não Cos).
  */
 export const JORNADAS_ITENS_1215_CAMPOS = {
   cdiJornada: {
@@ -135,6 +143,11 @@ export interface Rotina1215JornadasExportOptions {
   dataInicio?: string
   includeLunchJornada?: boolean
   selectedHorarioIds?: string[]
+  /**
+   * ID inicial (JOR_CdiJornada) para numeração sequencial no caminho Proposto.
+   * Default 1. Quadro T–W usa IDs explícitos do usuário.
+   */
+  jornadaIdInicial?: number
 }
 
 export interface Rotina1215CampoValor {
@@ -143,6 +156,9 @@ export interface Rotina1215CampoValor {
 }
 
 export interface Rotina1215JornadaRow {
+  /** JOR_CdiJornada — chave de vínculo com JornadasItens. */
+  cdiJornada: number
+  /** JOR_CosIdentificadorTabela — eSocial / identificador tabela (≤30). */
   cosIdentificador: string
   d1sJornada: string
   /** Duração HH:MM:SS (conteúdo do campo Hrd). */
@@ -154,8 +170,8 @@ export interface Rotina1215JornadaRow {
 }
 
 export interface Rotina1215JornadaItemRow {
-  /** CosIdentificador da jornada pai (lookup em JOI_CdiJornada). */
-  jornadaCos: string
+  /** JOI_CdiJornada = JOR_CdiJornada do pai (numérico). */
+  cdiJornada: number
   cdiTipoJornada: number
   hrdInicioHhMmSs: string
   hrdFimHhMmSs: string
@@ -245,12 +261,13 @@ export function buildLinhaInclusao1215(
 
 /**
  * Map hierarchy jornadas → 29752 rows.
- * Dedupes by `codigo` (already unique in catalog; re-checked here).
+ * Dedupes by `codigo` (Cos eSocial). CdiJornada = sequencial a partir de idInicial.
  */
 export function buildRotina1215JornadaRows(
   jornadas: readonly ApdataJornada[],
+  idInicial = 1,
 ): Rotina1215JornadaRow[] {
-  const byCode = new Map<string, Rotina1215JornadaRow>()
+  const byCode = new Map<string, Omit<Rotina1215JornadaRow, 'cdiJornada'>>()
   for (const j of jornadas) {
     const cos = j.codigo.trim()
     if (!cos || byCode.has(cos)) continue
@@ -268,9 +285,11 @@ export function buildRotina1215JornadaRows(
       workPeriods: periods,
     })
   }
-  return [...byCode.values()].sort((a, b) =>
-    a.cosIdentificador.localeCompare(b.cosIdentificador),
-  )
+  const start =
+    Number.isInteger(idInicial) && idInicial >= 1 ? idInicial : 1
+  return [...byCode.values()]
+    .sort((a, b) => a.cosIdentificador.localeCompare(b.cosIdentificador))
+    .map((row, i) => ({ ...row, cdiJornada: start + i }))
 }
 
 /** @deprecated Prefer buildRotina1215JornadaRows */
@@ -298,7 +317,7 @@ export function buildRotina1215JornadaItemRows(
   for (const j of jornadas) {
     for (const p of j.workPeriods) {
       items.push({
-        jornadaCos: j.cosIdentificador,
+        cdiJornada: j.cdiJornada,
         cdiTipoJornada: TIPO_JORNADA_TRABALHO,
         hrdInicioHhMmSs: clockToHhMmSs(p.inicio),
         hrdFimHhMmSs: clockToHhMmSs(p.fim),
@@ -313,6 +332,7 @@ export function buildRotina1215JornadaItemRows(
 function jornadaRowToCampos(row: Rotina1215JornadaRow): Rotina1215CampoValor[] {
   const C = JORNADAS_1215_CAMPOS
   return [
+    { id: C.cdiJornada.id, valor: String(row.cdiJornada) },
     { id: C.cosIdentificadorTabela.id, valor: row.cosIdentificador },
     { id: C.d1sJornada.id, valor: row.d1sJornada },
     { id: C.hrdTotalHorasPrevistasTrab.id, valor: row.hrdTotalHhMmSs },
@@ -328,7 +348,7 @@ function jornadaRowToCampos(row: Rotina1215JornadaRow): Rotina1215CampoValor[] {
 function itemRowToCampos(row: Rotina1215JornadaItemRow): Rotina1215CampoValor[] {
   const C = JORNADAS_ITENS_1215_CAMPOS
   return [
-    { id: C.cdiJornada.id, valor: row.jornadaCos },
+    { id: C.cdiJornada.id, valor: String(row.cdiJornada) },
     { id: C.cdiTipoJornada.id, valor: String(row.cdiTipoJornada) },
     { id: C.hrdHoraMinutoInicio.id, valor: row.hrdInicioHhMmSs },
     { id: C.hrdHoraMinutoFim.id, valor: row.hrdFimHhMmSs },
@@ -350,13 +370,16 @@ export function itemRowToLinha1215(row: Rotina1215JornadaItemRow): string {
 
 /**
  * Full .txt body — 29752 lines then 29762 lines (deduped catalog).
- * Order: all jornadas first (import seq), then items linked by Cos.
+ * Order: all jornadas first, then items linked by CdiJornada.
  */
 export function buildRotina1215JornadasText(
   jornadas: readonly ApdataJornada[],
-  _options: Rotina1215JornadasExportOptions = {},
+  options: Rotina1215JornadasExportOptions = {},
 ): string {
-  const rows = buildRotina1215JornadaRows(jornadas)
+  const rows = buildRotina1215JornadaRows(
+    jornadas,
+    options.jornadaIdInicial ?? 1,
+  )
   if (rows.length === 0) return ''
   const items = buildRotina1215JornadaItemRows(rows)
   const lines = [
