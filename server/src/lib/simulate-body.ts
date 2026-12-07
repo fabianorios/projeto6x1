@@ -217,6 +217,11 @@ export function normalizePayrollRow(
     benefits: Array.isArray(raw.benefits)
       ? (raw.benefits as PayrollRow["benefits"])
       : [],
+    entrada: asNullableString(raw.entrada) ?? extras.entrada,
+    saidaAlmoco: asNullableString(raw.saidaAlmoco) ?? extras.saidaAlmoco,
+    entradaAlmoco: asNullableString(raw.entradaAlmoco) ?? extras.entradaAlmoco,
+    saida: asNullableString(raw.saida) ?? extras.saida,
+    diasDeFolga: asNullableString(raw.diasDeFolga) ?? extras.diasDeFolga,
   };
 }
 

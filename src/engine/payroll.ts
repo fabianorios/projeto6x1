@@ -63,6 +63,8 @@ export const PAYROLL_CSV_HEADERS = [
   'saida_almoco',
   'entrada_almoco',
   'saida',
+  // Coluna X — Dias de Folga (conferência; não entra no Cos)
+  'dias_de_folga',
 ] as const
 
 export type PayrollCsvHeader = (typeof PAYROLL_CSV_HEADERS)[number]
@@ -77,6 +79,10 @@ const PAYROLL_HEADER_ALIASES: Record<string, PayrollCsvHeader> = {
   'entrada_almoço': 'entrada_almoco',
   saida: 'saida',
   saída: 'saida',
+  dias_de_folga: 'dias_de_folga',
+  dias_folga: 'dias_de_folga',
+  dia_de_folga: 'dias_de_folga',
+  folgas: 'dias_de_folga',
 }
 
 const REQUIRED_HEADERS_LEGACY = [
@@ -158,6 +164,8 @@ export interface PayrollRow {
   entradaAlmoco: string | null
   /** Quadro col. W — Saida. */
   saida: string | null
+  /** Quadro col. X — Dias de Folga (texto; conferência / alertas). */
+  diasDeFolga: string | null
 }
 
 export interface PayrollParseIssue {
@@ -205,6 +213,7 @@ export function emptyPayrollExtras(): Pick<
   | 'saidaAlmoco'
   | 'entradaAlmoco'
   | 'saida'
+  | 'diasDeFolga'
 > {
   return {
     codEmpresa: null,
@@ -239,6 +248,7 @@ export function emptyPayrollExtras(): Pick<
     saidaAlmoco: null,
     entradaAlmoco: null,
     saida: null,
+    diasDeFolga: null,
   }
 }
 
@@ -687,6 +697,7 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
       saidaAlmoco: cell(cols, 'saida_almoco') || null,
       entradaAlmoco: cell(cols, 'entrada_almoco') || null,
       saida: cell(cols, 'saida') || null,
+      diasDeFolga: cell(cols, 'dias_de_folga') || null,
     })
   }
 

@@ -26,6 +26,8 @@ import {
   downloadRotina1215JornadasQuadro,
   payrollHasQuadroTw,
   payrollRowsToQuadroTwSource,
+  quadroTwAlertsAccepted,
+  type QuadroTwRowStatus,
 } from '../utils/exportRotina1215JornadasQuadro'
 import { resolveApdataHierarchy } from '../utils/resolveApdataHierarchy'
 import { cnpjDigits } from '../apdata/cnpj'
@@ -373,6 +375,9 @@ export function ApdataHierarchyView({
   )
   const [generated, setGenerated] = useState(false)
   const [acceptQuadroTwAlerts, setAcceptQuadroTwAlerts] = useState(false)
+  const [quadroTwAlertChecks, setQuadroTwAlertChecks] = useState<
+    Record<number, boolean>
+  >({})
   const [localFilterCnpj, setLocalFilterCnpj] = useState('')
   const [localFilterCc, setLocalFilterCc] = useState('')
   const [localFilterSindicato, setLocalFilterSindicato] = useState('')
@@ -382,12 +387,42 @@ export function ApdataHierarchyView({
     () => payrollHasQuadroTw(payrollRows),
     [payrollRows],
   )
+  const quadroTwSource = useMemo(
+    () => (payrollRows ? payrollRowsToQuadroTwSource(payrollRows) : []),
+    [payrollRows],
+  )
   const quadroTwPreview = useMemo(() => {
-    if (!payrollRows || !hasQuadroTw) return null
-    return buildRotina1215JornadasFromQuadro(
-      payrollRowsToQuadroTwSource(payrollRows),
+    if (!hasQuadroTw || quadroTwSource.length === 0) return null
+    return buildRotina1215JornadasFromQuadro(quadroTwSource)
+  }, [quadroTwSource, hasQuadroTw])
+
+  const quadroTwDownloadOpts = useMemo(
+    () => ({
+      acceptAllAlerts: acceptQuadroTwAlerts,
+      acceptedAlertLines: Object.entries(quadroTwAlertChecks)
+        .filter(([, v]) => v)
+        .map(([k]) => Number(k)),
+    }),
+    [acceptQuadroTwAlerts, quadroTwAlertChecks],
+  )
+
+  const canDownloadQuadroTw1215 = useMemo(() => {
+    if (!quadroTwPreview || quadroTwPreview.jornadas.length === 0) return false
+    return quadroTwAlertsAccepted(
+      quadroTwPreview.conferenceRows,
+      quadroTwDownloadOpts,
     )
-  }, [payrollRows, hasQuadroTw])
+  }, [quadroTwPreview, quadroTwDownloadOpts])
+
+  function statusPillClass(status: QuadroTwRowStatus): string {
+    if (status === 'ok') {
+      return 'bg-emerald-800 text-white'
+    }
+    if (status === 'alerta') {
+      return 'bg-emerald-600 text-white'
+    }
+    return 'bg-emerald-950 text-emerald-50'
+  }
 
   const filterCnpj = filterCnpjProp ?? localFilterCnpj
   const filterCc = filterCcProp ?? localFilterCc
@@ -767,94 +802,198 @@ export function ApdataHierarchyView({
           </ul>
 
           <div className="border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-3">
-            <p className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
-              Quadro Folha T–W → 1215 + protocolo
-            </p>
-            <p className="mt-1 text-xs text-[var(--color-muted)]">
-              Gera jornadas novas a partir das colunas Entrada / Saída Almoço /
-              Entrada Almoço / Saida (T–W). Arquivo 1215 + CSV de conferência —
-              sem nomes.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+                  Quadro de conferência T–W → 1215 + protocolo
+                </p>
+                <p className="mt-1 text-xs text-[var(--color-muted)]">
+                  Conferência por linha/Cos a partir de Entrada…Saida (T–W) e
+                  Dias de Folga (X). Divergências em verde. 1215 só com jornadas
+                  válidas; erros ficam no protocolo — sem nomes.
+                </p>
+              </div>
+              {quadroTwPreview ? (
+                <span className="inline-flex items-center bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-900 uppercase">
+                  Divergência em verde
+                </span>
+              ) : null}
+            </div>
             {!hasQuadroTw ? (
               <p className="mt-2 text-xs text-amber-900">
                 Folha sem colunas T–W preenchidas — preencha Entrada…Saida no
                 quadro ou reimporte a planilha com esses campos.
               </p>
             ) : quadroTwPreview ? (
-              <div className="mt-2 space-y-2 text-xs text-[var(--color-ink)]">
-                <p>
-                  {quadroTwPreview.jornadas.length} jornada(s) única(s) ·{' '}
-                  {quadroTwPreview.errors.length} erro(s) duro(s)
-                  {quadroTwPreview.softAlerts.length > 0
-                    ? ` · ${quadroTwPreview.softAlerts.length} aviso(s) carga/escala`
-                    : ''}
+              <div className="mt-3 space-y-3 text-xs text-[var(--color-ink)]">
+                <p className="tabular-nums text-[var(--color-muted)]">
+                  {
+                    quadroTwPreview.conferenceRows.filter((r) => r.status === 'ok')
+                      .length
+                  }{' '}
+                  OK ·{' '}
+                  {
+                    quadroTwPreview.conferenceRows.filter(
+                      (r) => r.status !== 'ok',
+                    ).length
+                  }{' '}
+                  com divergência · {quadroTwPreview.jornadas.length} jornada(s)
+                  única(s) ·{' '}
+                  {quadroTwPreview.jornadas.reduce(
+                    (s, j) => s + j.itemCount,
+                    0,
+                  )}{' '}
+                  item(ns) 29762
                 </p>
-                {quadroTwPreview.jornadas.length > 0 ? (
-                  <ul className="space-y-0.5 tabular-nums">
-                    {quadroTwPreview.jornadas.map((j) => (
-                      <li key={j.cosIdentificador}>
-                        {j.cosIdentificador} · {j.descricao} · total{' '}
-                        {j.hrdTotalHhMmSs.slice(0, 5)}
-                        {j.oplNoturna ? ' · noturna' : ''}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {quadroTwPreview.errors.length > 0 ? (
-                  <ul className="space-y-0.5 text-amber-900">
-                    {quadroTwPreview.errors.slice(0, 8).map((e) => (
-                      <li key={`err-${e.sourceLine}-${e.motivo}`}>
-                        R{e.sourceLine}: {e.motivo}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {quadroTwPreview.softAlerts.length > 0 ? (
-                  <>
-                    <ul className="space-y-0.5 text-amber-900">
-                      {quadroTwPreview.softAlerts.slice(0, 6).map((a) => (
-                        <li key={`al-${a.sourceLine}-${a.message}`}>
-                          Aviso R{a.sourceLine} ({a.kind}): {a.message}
-                        </li>
-                      ))}
-                    </ul>
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={acceptQuadroTwAlerts}
-                        onChange={(e) =>
-                          setAcceptQuadroTwAlerts(e.target.checked)
-                        }
-                        className="size-4 accent-[var(--color-accent)]"
-                      />
-                      Aceitar avisados (carga/escala) e baixar 1215
-                    </label>
-                  </>
+                <p className="text-[11px] text-[var(--color-muted)]">
+                  Esperado: ≥ 2 folgas/semana na coluna X. Alerta não bloqueia o
+                  1215 (marque o check). Só T–W vazio/inválido fica fora do
+                  arquivo.
+                </p>
+                <div className="overflow-x-auto border border-[var(--color-line)]">
+                  <table className="min-w-full border-collapse text-left text-[11px]">
+                    <thead className="bg-white text-[10px] tracking-wide text-[var(--color-muted)] uppercase">
+                      <tr>
+                        <th className="px-2 py-1.5 font-semibold">Check</th>
+                        <th className="px-2 py-1.5 font-semibold">Linha</th>
+                        <th className="px-2 py-1.5 font-semibold">Cos</th>
+                        <th className="px-2 py-1.5 font-semibold">
+                          Descrição T–W
+                        </th>
+                        <th className="px-2 py-1.5 font-semibold">Carga</th>
+                        <th className="px-2 py-1.5 font-semibold">Noturna</th>
+                        <th className="px-2 py-1.5 font-semibold">Folgas (X)</th>
+                        <th className="px-2 py-1.5 font-semibold">n</th>
+                        <th className="px-2 py-1.5 font-semibold">Status</th>
+                        <th className="px-2 py-1.5 font-semibold">
+                          Divergência
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {quadroTwPreview.conferenceRows.map((r) => {
+                        const diverge = r.status !== 'ok'
+                        return (
+                          <tr
+                            key={r.linha}
+                            className={
+                              diverge
+                                ? 'bg-emerald-100 text-emerald-950'
+                                : 'bg-white'
+                            }
+                          >
+                            <td className="px-2 py-1.5 align-middle">
+                              {r.status === 'alerta' ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Aceitar aviso ${r.linha}`}
+                                  checked={
+                                    acceptQuadroTwAlerts ||
+                                    !!quadroTwAlertChecks[r.sourceLine]
+                                  }
+                                  onChange={(e) =>
+                                    setQuadroTwAlertChecks((prev) => ({
+                                      ...prev,
+                                      [r.sourceLine]: e.target.checked,
+                                    }))
+                                  }
+                                  className="size-4 accent-emerald-700"
+                                />
+                              ) : r.status === 'erro' ? (
+                                <span className="text-[var(--color-muted)]">
+                                  —
+                                </span>
+                              ) : (
+                                <span className="text-[var(--color-muted)]">
+                                  auto
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums font-medium">
+                              {r.linha}
+                            </td>
+                            <td className="px-2 py-1.5 font-mono text-[10px]">
+                              {r.cos}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums">
+                              {r.descricao}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums">
+                              {r.carga}
+                            </td>
+                            <td className="px-2 py-1.5">{r.noturna}</td>
+                            <td className="px-2 py-1.5">{r.folgas}</td>
+                            <td className="px-2 py-1.5 tabular-nums">
+                              {r.nFolgas}
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <span
+                                className={`inline-flex px-1.5 py-0.5 text-[10px] font-semibold uppercase ${statusPillClass(r.status)}`}
+                              >
+                                {r.status}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5">{r.divergencia}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {quadroTwPreview.conferenceRows.some(
+                  (r) => r.status === 'alerta',
+                ) ? (
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={acceptQuadroTwAlerts}
+                      onChange={(e) =>
+                        setAcceptQuadroTwAlerts(e.target.checked)
+                      }
+                      className="size-4 accent-emerald-700"
+                    />
+                    Aceitar todos os avisados
+                  </label>
                 ) : null}
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={
-                  !hasQuadroTw ||
-                  !quadroTwPreview ||
-                  quadroTwPreview.jornadas.length === 0 ||
-                  (quadroTwPreview.softAlerts.length > 0 &&
-                    !acceptQuadroTwAlerts)
-                }
+                disabled={!hasQuadroTw || !quadroTwPreview}
                 onClick={() => {
-                  if (!payrollRows) return
+                  downloadRotina1215JornadasQuadro(quadroTwSource, {
+                    ...quadroTwDownloadOpts,
+                    protocolOnly: true,
+                  })
+                }}
+                className="min-h-11 border border-emerald-800 bg-white px-4 py-2.5 text-sm font-medium text-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+                title="Baixa só o CSV de conferência — sem 1215"
+              >
+                Baixar só protocolo
+              </button>
+              <button
+                type="button"
+                disabled={!canDownloadQuadroTw1215}
+                onClick={() => {
                   downloadRotina1215JornadasQuadro(
-                    payrollRowsToQuadroTwSource(payrollRows),
+                    quadroTwSource,
+                    quadroTwDownloadOpts,
                   )
                 }}
                 className="min-h-11 bg-emerald-800 px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
                 title="Baixa 1215 (29752/29762) + protocolo CSV a partir de T–W — não envia ao ERP"
               >
-                Baixar 1215 + protocolo (quadro T–W)
+                Baixar 1215 + protocolo
               </button>
             </div>
+            {quadroTwPreview && !canDownloadQuadroTw1215 ? (
+              <p className="mt-2 text-[11px] text-[var(--color-muted)]">
+                {quadroTwPreview.jornadas.length === 0
+                  ? 'Nenhuma jornada válida para emitir 1215 — baixe o protocolo e corrija T–W.'
+                  : 'Marque o check das linhas com alerta (ou “Aceitar todos os avisados”) para emitir o 1215. Linhas com erro ficam só no protocolo.'}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
@@ -1039,23 +1178,31 @@ export function ApdataHierarchyView({
               </button>
               <button
                 type="button"
-                disabled={
-                  !hasQuadroTw ||
-                  !quadroTwPreview ||
-                  quadroTwPreview.jornadas.length === 0 ||
-                  (quadroTwPreview.softAlerts.length > 0 &&
-                    !acceptQuadroTwAlerts)
-                }
+                disabled={!hasQuadroTw || !quadroTwPreview}
                 onClick={() => {
-                  if (!payrollRows) return
+                  downloadRotina1215JornadasQuadro(quadroTwSource, {
+                    ...quadroTwDownloadOpts,
+                    protocolOnly: true,
+                  })
+                }}
+                className="min-h-11 border border-[var(--color-line)] bg-white px-4 py-2.5 text-sm text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                title="Baixa só o CSV de conferência T–W"
+              >
+                Baixar só protocolo
+              </button>
+              <button
+                type="button"
+                disabled={!canDownloadQuadroTw1215}
+                onClick={() => {
                   downloadRotina1215JornadasQuadro(
-                    payrollRowsToQuadroTwSource(payrollRows),
+                    quadroTwSource,
+                    quadroTwDownloadOpts,
                   )
                 }}
                 className="min-h-11 border border-emerald-800 bg-white px-4 py-2.5 text-sm font-medium text-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Baixa 1215 + protocolo a partir das colunas T–W do quadro — não envia ao ERP"
               >
-                Baixar 1215 + protocolo (quadro T–W)
+                Baixar 1215 + protocolo
               </button>
               <details className="relative">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center border border-[var(--color-line)] bg-white px-4 py-2.5 text-sm text-[var(--color-muted)]">

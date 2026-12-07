@@ -2,7 +2,8 @@
  * Rotina 1215 — Jornadas (29752) + JornadasItens (29762) a partir das colunas
  * T–W do quadro Folha (Entrada, Saída Almoço, Entrada Almoço, Saida).
  *
- * Sempre cria Cos novos; não reusa cadastro Atual. Coluna X fora deste módulo.
+ * Sempre cria Cos novos; não reusa cadastro Atual. Coluna X (Dias de Folga)
+ * entra no quadro de conferência / alertas (esperado ≥ 2/semana), não no Cos.
  * Emite 1215 (.txt) + protocolo de conferência (CSV). Sem PII.
  *
  * Regras: docs Project `regras-jornadas-colunas-tx.md`.
@@ -25,7 +26,10 @@ import {
 } from './exportRotina1215Jornadas'
 
 export const ROTINA_1215_JORNADAS_QUADRO_LAYOUT_VERSION =
-  'turnocheck-rotina-1215-jornadas-quadro-tw-v1' as const
+  'turnocheck-rotina-1215-jornadas-quadro-tw-v2' as const
+
+/** Esperado: ≥ 2 folgas/semana na coluna X. */
+export const FOLGAS_ESPERADAS_MIN = 2
 
 /** One Folha/quadro row with optional T–W clocks (HH:MM or Excel fraction). */
 export interface QuadroTwSourceRow {
@@ -39,6 +43,8 @@ export interface QuadroTwSourceRow {
   entradaAlmoco?: string | number | null
   /** Coluna W — Saida. */
   saida?: string | number | null
+  /** Coluna X — Dias de Folga (texto; não entra no Cos). */
+  diasDeFolga?: string | null
   /** Optional soft-alert inputs (no PII). */
   cargaHorariaMensal?: number | null
   cargaHorariaSemanal?: number | null
@@ -57,10 +63,29 @@ export interface QuadroTwProtocolError {
   motivo: string
 }
 
+export type QuadroTwSoftAlertKind = 'carga' | 'escala' | 'folgas'
+
 export interface QuadroTwSoftAlert {
   sourceLine: number
-  kind: 'carga' | 'escala'
+  kind: QuadroTwSoftAlertKind
   message: string
+}
+
+export type QuadroTwRowStatus = 'ok' | 'alerta' | 'erro'
+
+/** Uma linha do quadro de conferência (antes do download). */
+export interface QuadroTwConferenceRow {
+  linha: string
+  sourceLine: number
+  cos: string
+  descricao: string
+  carga: string
+  noturna: string
+  folgas: string
+  nFolgas: number
+  status: QuadroTwRowStatus
+  divergencia: string
+  softAlerts: QuadroTwSoftAlert[]
 }
 
 export interface QuadroTwJornadaBuilt {
@@ -77,21 +102,41 @@ export interface QuadroTwJornadaBuilt {
   softAlerts: QuadroTwSoftAlert[]
 }
 
+export interface QuadroTwProtocolOptions {
+  /** sourceLines com alerta que o usuário marcou. */
+  acceptedAlertLines?: readonly number[]
+  /** Aceitar todos os avisados de uma vez. */
+  acceptAllAlerts?: boolean
+}
+
 export interface QuadroTwJornadasBuildResult {
   jornadas: QuadroTwJornadaBuilt[]
   errors: QuadroTwProtocolError[]
   softAlerts: QuadroTwSoftAlert[]
+  conferenceRows: QuadroTwConferenceRow[]
   /** 1215 text (29752 then 29762); empty if no valid jornadas. */
   text1215: string
   protocolCsv: string
 }
 
+export interface QuadroTwDownloadOptions extends QuadroTwProtocolOptions {
+  /** Só CSV de conferência — sem .txt 1215. */
+  protocolOnly?: boolean
+}
+
 const CLOCK_RE = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/
+
+const WEEKDAY_TOKEN_RE =
+  /\b(domingo|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado)\b/gi
 
 function truncate(text: string, max: number): string {
   const cleaned = text.replace(/[\r\n\t]+/g, ' ').trim()
   if (cleaned.length <= max) return cleaned
   return cleaned.slice(0, max)
+}
+
+function stripAccents(s: string): string {
+  return s.normalize('NFD').replace(/\p{M}/gu, '')
 }
 
 /** Minutes between two HH:MM clocks with midnight wrap. */
@@ -183,6 +228,53 @@ function tupleKey(clocks: QuadroTwNormalizedClocks): string {
 }
 
 /**
+ * Conta dias de folga na coluna X (texto livre).
+ * Aceita nomes de dias separados por vírgula / `;` / ` e `; ou um número explícito.
+ */
+export function parseFolgasColunaX(raw: string | null | undefined): {
+  n: number
+  label: string
+  empty: boolean
+} {
+  if (raw === null || raw === undefined) {
+    return { n: 0, label: '(vazio)', empty: true }
+  }
+  const label = String(raw).replace(/[\r\n\t]+/g, ' ').trim()
+  if (!label) return { n: 0, label: '(vazio)', empty: true }
+
+  const folded = stripAccents(label).toLowerCase()
+  const days = new Set<string>()
+  for (const m of folded.matchAll(WEEKDAY_TOKEN_RE)) {
+    const token = m[1]!.replace(/-feira$/, '')
+    if (token.startsWith('domingo')) days.add('domingo')
+    else if (token.startsWith('segunda')) days.add('segunda')
+    else if (token.startsWith('terc')) days.add('terca')
+    else if (token.startsWith('quarta')) days.add('quarta')
+    else if (token.startsWith('quinta')) days.add('quinta')
+    else if (token.startsWith('sexta')) days.add('sexta')
+    else if (token.startsWith('sabado')) days.add('sabado')
+  }
+  if (days.size > 0) {
+    return { n: days.size, label, empty: false }
+  }
+
+  const num = folded.match(/\b(\d+)\s*dias?\b/)
+  if (num) {
+    return { n: Number(num[1]), label, empty: false }
+  }
+
+  // Tokens separated but unrecognized — count comma/semicolon parts as fallback.
+  const parts = label
+    .split(/[,;/]|(\se\s)/i)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^e$/i.test(p))
+  if (parts.length > 0) {
+    return { n: parts.length, label, empty: false }
+  }
+  return { n: 0, label, empty: false }
+}
+
+/**
  * Parse one source row into normalized clocks or an error reason.
  * Hard fail: empty / unusable T–W (no T+W base). Soft issues elsewhere.
  */
@@ -255,12 +347,28 @@ function intervaloMin(clocks: QuadroTwNormalizedClocks): number {
   return minutesBetweenClocks(clocks.u, clocks.v)
 }
 
-/** Soft alerts MVP — carga diária vs total previsto; escala presente só como aviso stub. */
+/** Soft alerts — folgas X < 2; carga diária vs total previsto; escala stub. */
 export function softAlertsForRow(
   row: QuadroTwSourceRow,
   totalMinutes: number,
 ): QuadroTwSoftAlert[] {
   const alerts: QuadroTwSoftAlert[] = []
+
+  const folgas = parseFolgasColunaX(row.diasDeFolga)
+  if (folgas.empty) {
+    alerts.push({
+      sourceLine: row.sourceLine,
+      kind: 'folgas',
+      message: 'Folgas não informadas (coluna X vazia; esperado ≥ 2/semana)',
+    })
+  } else if (folgas.n < FOLGAS_ESPERADAS_MIN) {
+    alerts.push({
+      sourceLine: row.sourceLine,
+      kind: 'folgas',
+      message: `Folgas ${folgas.n} < ${FOLGAS_ESPERADAS_MIN}`,
+    })
+  }
+
   const dailyHours = totalMinutes / 60
   const semanal = row.cargaHorariaSemanal
   if (
@@ -295,10 +403,9 @@ export function softAlertsForRow(
       })
     }
   }
-  // Escala: stub presence check only (ciclo/X is out of scope).
+  // Escala: stub — ciclo/X binding lives in Horários step; no hard rule yet.
   if (row.escalaAtual && String(row.escalaAtual).trim()) {
-    // No hard rule yet — leave empty unless we want a placeholder.
-    // Intentionally no alert: escala/X lives in Horários step.
+    // Intentionally no alert yet.
   }
   return alerts
 }
@@ -388,10 +495,32 @@ function csvEscape(value: string): string {
   return value
 }
 
+function formatAlertWithLine(a: QuadroTwSoftAlert): string {
+  return `${a.message} (R${a.sourceLine})`
+}
+
+function validationMark(
+  sourceLines: readonly number[],
+  softAlerts: readonly QuadroTwSoftAlert[],
+  opts?: QuadroTwProtocolOptions,
+): string {
+  if (softAlerts.length === 0) return ''
+  if (opts?.acceptAllAlerts) return 'aceito'
+  const accepted = new Set(opts?.acceptedAlertLines ?? [])
+  const alertLines = [
+    ...new Set(softAlerts.map((a) => a.sourceLine)),
+  ].filter((n) => sourceLines.includes(n))
+  if (alertLines.length === 0) return ''
+  if (alertLines.every((n) => accepted.has(n))) return 'aceito'
+  if (alertLines.some((n) => accepted.has(n))) return 'parcial'
+  return ''
+}
+
 export function buildQuadroTwProtocolCsv(
   jornadas: readonly QuadroTwJornadaBuilt[],
   errors: readonly QuadroTwProtocolError[],
   softAlerts: readonly QuadroTwSoftAlert[],
+  opts?: QuadroTwProtocolOptions,
 ): string {
   const header = [
     'secao',
@@ -404,11 +533,23 @@ export function buildQuadroTwProtocolCsv(
     'linhas_origem',
     'alerta_kind',
     'motivo_ou_alerta',
+    'validacao_usuario',
   ].join(',')
 
   const lines: string[] = [header]
+  const alertsByLine = new Map<number, QuadroTwSoftAlert[]>()
+  for (const a of softAlerts) {
+    const list = alertsByLine.get(a.sourceLine) ?? []
+    list.push(a)
+    alertsByLine.set(a.sourceLine, list)
+  }
 
   for (const j of jornadas) {
+    const rowAlerts = j.originLines.flatMap(
+      (n) => alertsByLine.get(n) ?? [],
+    )
+    const kinds = [...new Set(rowAlerts.map((a) => a.kind))].join('|')
+    const motivo = rowAlerts.map(formatAlertWithLine).join('; ')
     lines.push(
       [
         'jornada',
@@ -419,8 +560,9 @@ export function buildQuadroTwProtocolCsv(
         String(j.intervaloAlmocoMin),
         String(j.itemCount),
         csvEscape(j.originLines.map((n) => `R${n}`).join(';')),
-        '',
-        '',
+        kinds,
+        csvEscape(motivo),
+        csvEscape(validationMark(j.originLines, rowAlerts, opts)),
       ].join(','),
     )
   }
@@ -438,10 +580,12 @@ export function buildQuadroTwProtocolCsv(
         csvEscape(`R${e.sourceLine}`),
         '',
         csvEscape(e.motivo),
+        '',
       ].join(','),
     )
   }
 
+  // Per-line alerta rows (audit).
   for (const a of softAlerts) {
     lines.push(
       [
@@ -455,6 +599,7 @@ export function buildQuadroTwProtocolCsv(
         csvEscape(`R${a.sourceLine}`),
         a.kind,
         csvEscape(a.message),
+        csvEscape(validationMark([a.sourceLine], [a], opts)),
       ].join(','),
     )
   }
@@ -462,14 +607,39 @@ export function buildQuadroTwProtocolCsv(
   return lines.join('\n') + '\n'
 }
 
+function cargaDisplay(totalMinutes: number): string {
+  const hh = Math.floor(totalMinutes / 60)
+  const mm = totalMinutes % 60
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+function conferenceDivergencia(
+  status: QuadroTwRowStatus,
+  hardMotivo: string | null,
+  alerts: readonly QuadroTwSoftAlert[],
+  folgasEmpty: boolean,
+): string {
+  const parts: string[] = []
+  if (hardMotivo) parts.push(hardMotivo)
+  for (const a of alerts) {
+    if (!parts.includes(a.message)) parts.push(a.message)
+  }
+  if (status === 'erro' && folgasEmpty && !parts.some((p) => /folga/i.test(p))) {
+    parts.push('folgas não informadas')
+  }
+  return parts.length > 0 ? parts.join(' · ') : '—'
+}
+
 /**
  * Build NEW jornadas from quadro T–W rows: dedup by tuple, 1215 + protocol.
  */
 export function buildRotina1215JornadasFromQuadro(
   rows: readonly QuadroTwSourceRow[],
+  opts?: QuadroTwProtocolOptions,
 ): QuadroTwJornadasBuildResult {
   const errors: QuadroTwProtocolError[] = []
   const softAlerts: QuadroTwSoftAlert[] = []
+  const conferenceRows: QuadroTwConferenceRow[] = []
   const byTuple = new Map<
     string,
     {
@@ -480,15 +650,60 @@ export function buildRotina1215JornadasFromQuadro(
   >()
 
   for (const row of rows) {
+    const folgas = parseFolgasColunaX(row.diasDeFolga)
     const parsed = parseQuadroTwRow(row)
     if (!parsed.ok) {
-      errors.push({ sourceLine: row.sourceLine, motivo: parsed.motivo })
+      const motivoErro =
+        folgas.empty && !/folga/i.test(parsed.motivo)
+          ? `${parsed.motivo}; folgas não informadas`
+          : parsed.motivo
+      errors.push({ sourceLine: row.sourceLine, motivo: motivoErro })
+      conferenceRows.push({
+        linha: `R${row.sourceLine}`,
+        sourceLine: row.sourceLine,
+        cos: '—',
+        descricao: '—',
+        carga: '—',
+        noturna: '—',
+        folgas: folgas.label,
+        nFolgas: folgas.n,
+        status: 'erro',
+        divergencia: conferenceDivergencia(
+          'erro',
+          parsed.motivo,
+          [],
+          folgas.empty,
+        ),
+        softAlerts: [],
+      })
       continue
     }
     const periods = buildWorkPeriods(parsed.clocks)
     const totalMin = totalWorkMinutes(periods)
     const rowAlerts = softAlertsForRow(row, totalMin)
     softAlerts.push(...rowAlerts)
+    const oplNoturna: 0 | 1 = crossesMidnight(
+      periods,
+      parsed.clocks.t,
+      parsed.clocks.w,
+    )
+      ? 1
+      : 0
+    const status: QuadroTwRowStatus = rowAlerts.length > 0 ? 'alerta' : 'ok'
+
+    conferenceRows.push({
+      linha: `R${row.sourceLine}`,
+      sourceLine: row.sourceLine,
+      cos: cosFromOuterClocks(parsed.clocks.t, parsed.clocks.w),
+      descricao: descricaoFromClocks(parsed.clocks),
+      carga: cargaDisplay(totalMin),
+      noturna: oplNoturna ? 'Sim' : 'Não',
+      folgas: folgas.label,
+      nFolgas: folgas.n,
+      status,
+      divergencia: conferenceDivergencia(status, null, rowAlerts, folgas.empty),
+      softAlerts: rowAlerts,
+    })
 
     const key = tupleKey(parsed.clocks)
     const existing = byTuple.get(key)
@@ -531,14 +746,33 @@ export function buildRotina1215JornadasFromQuadro(
   }
 
   jornadas.sort((a, b) => a.cosIdentificador.localeCompare(b.cosIdentificador))
+  conferenceRows.sort((a, b) => a.sourceLine - b.sourceLine)
 
   return {
     jornadas,
     errors,
     softAlerts,
+    conferenceRows,
     text1215: buildRotina1215TextFromQuadroJornadas(jornadas),
-    protocolCsv: buildQuadroTwProtocolCsv(jornadas, errors, softAlerts),
+    protocolCsv: buildQuadroTwProtocolCsv(
+      jornadas,
+      errors,
+      softAlerts,
+      opts,
+    ),
   }
+}
+
+/** True when every alerta row is accepted (or there are none). */
+export function quadroTwAlertsAccepted(
+  conferenceRows: readonly QuadroTwConferenceRow[],
+  opts?: QuadroTwProtocolOptions,
+): boolean {
+  const alertRows = conferenceRows.filter((r) => r.status === 'alerta')
+  if (alertRows.length === 0) return true
+  if (opts?.acceptAllAlerts) return true
+  const accepted = new Set(opts?.acceptedAlertLines ?? [])
+  return alertRows.every((r) => accepted.has(r.sourceLine))
 }
 
 /** Map Folha PayrollRow → quadro T–W source (when columns present). */
@@ -551,6 +785,7 @@ export function payrollRowsToQuadroTwSource(
     saidaAlmoco: r.saidaAlmoco,
     entradaAlmoco: r.entradaAlmoco,
     saida: r.saida,
+    diasDeFolga: r.diasDeFolga,
     cargaHorariaMensal: r.cargaHorariaMensal,
     cargaHorariaSemanal: r.cargaHorariaSemanal,
     escalaAtual: r.escalaAtual,
@@ -579,13 +814,14 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-/** Browser download — 1215 .txt + protocolo CSV. Não envia ao ERP. */
+/** Browser download — 1215 .txt + protocolo CSV (ou só protocolo). Não envia ao ERP. */
 export function downloadRotina1215JornadasQuadro(
   rows: readonly QuadroTwSourceRow[],
+  opts?: QuadroTwDownloadOptions,
 ): QuadroTwJornadasBuildResult {
-  const built = buildRotina1215JornadasFromQuadro(rows)
+  const built = buildRotina1215JornadasFromQuadro(rows, opts)
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-  if (built.text1215) {
+  if (!opts?.protocolOnly && built.text1215) {
     triggerDownload(
       new Blob([built.text1215], { type: 'text/plain;charset=utf-8' }),
       `turnocheck-rotina-1215-jornadas-quadro-tw-${stamp}.txt`,

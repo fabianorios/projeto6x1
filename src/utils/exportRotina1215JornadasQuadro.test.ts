@@ -9,7 +9,9 @@ import {
   crossesMidnight,
   minutesBetweenClocks,
   normalizeTwClock,
+  parseFolgasColunaX,
   parseQuadroTwRow,
+  quadroTwAlertsAccepted,
   type QuadroTwSourceRow,
 } from './exportRotina1215JornadasQuadro'
 
@@ -22,6 +24,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: 0.5,
     entradaAlmoco: 0.56666666666666665,
     saida: 0.75,
+    diasDeFolga: 'Sábado, domingo',
   },
   {
     sourceLine: 3,
@@ -29,6 +32,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '12:00',
     entradaAlmoco: '13:36',
     saida: '18:00',
+    diasDeFolga: 'Domingo, Segunda',
   },
   // R4–R7 → JOR-1000-1900
   {
@@ -37,6 +41,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '14:00',
     entradaAlmoco: '15:00',
     saida: '19:00',
+    diasDeFolga: 'Domingo, quarta',
   },
   {
     sourceLine: 5,
@@ -44,6 +49,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '14:00',
     entradaAlmoco: '15:00',
     saida: '19:00',
+    diasDeFolga: 'Sábado, domingo',
   },
   {
     sourceLine: 6,
@@ -51,6 +57,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '14:00',
     entradaAlmoco: '15:00',
     saida: '19:00',
+    diasDeFolga: 'Terça, Sexta',
   },
   {
     sourceLine: 7,
@@ -58,6 +65,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '14:00',
     entradaAlmoco: '15:00',
     saida: '19:00',
+    diasDeFolga: 'Quinta, Sábado',
   },
   // R8–R9 night → JOR-2000-0300
   {
@@ -66,6 +74,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '00:00',
     entradaAlmoco: '01:00',
     saida: '03:00',
+    diasDeFolga: 'Sábado, domingo',
   },
   {
     sourceLine: 9,
@@ -73,6 +82,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: 0,
     entradaAlmoco: 4.1666666666666664e-2,
     saida: 0.125,
+    diasDeFolga: 'Domingo, terça',
   },
   // R10–R11 night → JOR-2200-0600
   {
@@ -81,6 +91,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '02:00',
     entradaAlmoco: '03:00',
     saida: '06:00',
+    diasDeFolga: 'Domingo, terça',
   },
   {
     sourceLine: 11,
@@ -88,6 +99,7 @@ const SAMPLE_QUADRO_ROWS: QuadroTwSourceRow[] = [
     saidaAlmoco: '02:00',
     entradaAlmoco: '03:00',
     saida: '06:00',
+    diasDeFolga: 'Domingo',
   },
   // R12 empty → error
   { sourceLine: 12 },
@@ -131,17 +143,29 @@ describe('exportRotina1215JornadasQuadro', () => {
     )
   })
 
+  it('parses coluna X folgas (weekday names)', () => {
+    assert.equal(parseFolgasColunaX('Sábado, domingo').n, 2)
+    assert.equal(parseFolgasColunaX('Domingo').n, 1)
+    assert.equal(parseFolgasColunaX('').empty, true)
+    assert.equal(parseFolgasColunaX(null).empty, true)
+    assert.equal(parseFolgasColunaX('2 dias').n, 2)
+  })
+
   it('errors on empty T–W', () => {
     const r = parseQuadroTwRow({ sourceLine: 12 })
     assert.equal(r.ok, false)
     if (!r.ok) assert.match(r.motivo, /vazia/i)
   })
 
-  it('dedups sample sheet to 4 Cos + empty error; night OplNoturna=1', () => {
+  it('dedups sample sheet to 4 Cos / 8 itens + R12 erro; R11 folgas alerta', () => {
     const built = buildRotina1215JornadasFromQuadro(SAMPLE_QUADRO_ROWS)
     assert.equal(built.jornadas.length, 4)
     assert.equal(built.errors.length, 1)
     assert.equal(built.errors[0]!.sourceLine, 12)
+    assert.match(built.errors[0]!.motivo, /vazia/i)
+
+    const itemCount = built.jornadas.reduce((s, j) => s + j.itemCount, 0)
+    assert.equal(itemCount, 8)
 
     const byCos = Object.fromEntries(
       built.jornadas.map((j) => [j.cosIdentificador, j]),
@@ -169,10 +193,38 @@ describe('exportRotina1215JornadasQuadro', () => {
 
     assert.equal(byCos['JOR-2200-0600']!.oplNoturna, 1)
     assert.equal(byCos['JOR-2200-0600']!.hrdTotalHhMmSs, '07:00:00')
+
+    // Conference board: 11 rows (10 T–W + R12); R11 alerta; R12 erro
+    assert.equal(built.conferenceRows.length, 11)
+    const r11 = built.conferenceRows.find((r) => r.sourceLine === 11)!
+    assert.equal(r11.status, 'alerta')
+    assert.equal(r11.nFolgas, 1)
+    assert.match(r11.divergencia, /Folgas 1 < 2/)
+    const r12 = built.conferenceRows.find((r) => r.sourceLine === 12)!
+    assert.equal(r12.status, 'erro')
+    assert.match(r12.divergencia, /vazia/i)
+
+    const alertas = built.softAlerts.filter((a) => a.kind === 'folgas')
+    assert.equal(alertas.length, 1)
+    assert.equal(alertas[0]!.sourceLine, 11)
+
+    assert.equal(quadroTwAlertsAccepted(built.conferenceRows), false)
+    assert.equal(
+      quadroTwAlertsAccepted(built.conferenceRows, {
+        acceptedAlertLines: [11],
+      }),
+      true,
+    )
+    assert.equal(
+      quadroTwAlertsAccepted(built.conferenceRows, { acceptAllAlerts: true }),
+      true,
+    )
   })
 
-  it('emits 29752 then 29762; no PII; protocol lists errors', () => {
-    const built = buildRotina1215JornadasFromQuadro(SAMPLE_QUADRO_ROWS)
+  it('emits 29752 then 29762; protocol has Folgas alerta + validacao; no PII', () => {
+    const built = buildRotina1215JornadasFromQuadro(SAMPLE_QUADRO_ROWS, {
+      acceptedAlertLines: [11],
+    })
     const lines = built.text1215.trim().split('\n').filter(Boolean)
     const jLines = lines.filter((l) => l.startsWith(`${TX_INCLUSAO_JORNADAS};`))
     const iLines = lines.filter((l) =>
@@ -181,18 +233,30 @@ describe('exportRotina1215JornadasQuadro', () => {
     assert.equal(jLines.length, 4)
     assert.equal(iLines.length, 8) // 4 jornadas × 2 items
     assert.ok(lines.findIndex((l) => l.startsWith('29762;')) === 4)
-    assert.ok(jLines.some((l) => l.includes('JOR-2000-0300') && l.includes('10847;(1)')))
+    assert.ok(
+      jLines.some((l) => l.includes('JOR-2000-0300') && l.includes('10847;(1)')),
+    )
     assert.ok(!/INSERT/i.test(built.text1215))
     assert.doesNotMatch(built.text1215, /Claudia|Nayara|Nome/i)
     assert.doesNotMatch(built.protocolCsv, /Claudia|Nayara/i)
     assert.match(built.protocolCsv, /erro/)
     assert.match(built.protocolCsv, /R12/)
     assert.match(built.protocolCsv, /JOR-0800-1800/)
+    assert.match(built.protocolCsv, /Folgas 1 < 2 \(R11\)/)
+    assert.match(built.protocolCsv, /validacao_usuario/)
+    assert.match(built.protocolCsv, /aceito/)
+    // R12 stays out of 1215
+    assert.doesNotMatch(built.text1215, /R12/)
   })
 
   it('integral T+W only (no lunch) → one item', () => {
     const built = buildRotina1215JornadasFromQuadro([
-      { sourceLine: 1, entrada: '09:00', saida: '14:00' },
+      {
+        sourceLine: 1,
+        entrada: '09:00',
+        saida: '14:00',
+        diasDeFolga: 'Sábado, domingo',
+      },
     ])
     assert.equal(built.jornadas.length, 1)
     assert.equal(built.jornadas[0]!.descricao, '09:00 14:00')
@@ -201,5 +265,6 @@ describe('exportRotina1215JornadasQuadro', () => {
     assert.equal(built.jornadas[0]!.hrdTotalHhMmSs, '05:00:00')
     const lines = built.text1215.trim().split('\n')
     assert.equal(lines.length, 2)
+    assert.equal(built.conferenceRows[0]!.status, 'ok')
   })
 })
