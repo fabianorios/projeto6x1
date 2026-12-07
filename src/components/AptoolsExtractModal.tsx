@@ -188,6 +188,12 @@ export function AptoolsExtractModal({
         if (!isFolhaAptoolsNetworkFailure(err)) {
           throw err
         }
+        const name = (file.name || '').toLowerCase()
+        if (name.endsWith('.xls') || name.endsWith('.xlsx')) {
+          throw new Error(
+            'Arquivos Excel (.xls/.xlsx) exigem a API de Folha no servidor. Exporte TXT/CSV ou tente de novo com a API no ar.',
+          )
+        }
         via = 'local-fallback'
         const local = await importLocalFallback(file)
         rows = local.rows
@@ -430,26 +436,26 @@ export function AptoolsExtractModal({
               Cole no Aptools, execute e exporte o resultado
             </p>
             <p className="mt-1 text-sm text-[var(--color-muted)]">
-              Exporte o resultado no Aptools em formato TXT (separado por TAB) ou
-              CSV e arraste o arquivo aqui
+              Exporte o resultado no Aptools em TXT (TAB), CSV, XLS ou XLSX e
+              arraste o arquivo aqui
               {grain === 'nominal'
                 ? ' (nominal — coluna nome por colaborador)'
                 : ' (agregado LGPD — sem PII)'}
-              . O parse roda no servidor em bases grandes.
+              . O parse (incl. Excel) roda no servidor em bases grandes.
             </p>
           </li>
 
           <li className="space-y-2">
             <p className="text-sm font-semibold text-[var(--color-ink)]">
               <span className="mr-2 text-[var(--color-accent)]">3.</span>
-              Importe o TXT ou CSV aqui
+              Importe o TXT, CSV, XLS ou XLSX aqui
             </p>
             {onImported ? (
               <>
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label="Arraste o TXT ou CSV ou escolha um arquivo"
+                  aria-label="Arraste o TXT, CSV, XLS ou XLSX ou escolha um arquivo"
                   aria-busy={busy || undefined}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -484,11 +490,11 @@ export function AptoolsExtractModal({
                   <p className="text-sm text-[var(--color-ink)]">
                     {busy
                       ? progress?.label ?? 'Importando…'
-                      : 'Exporte o resultado no Aptools em formato TXT (separado por TAB) ou CSV e arraste o arquivo aqui'}
+                      : 'Arraste TXT (TAB), CSV, XLS ou XLSX — ou clique para escolher'}
                   </p>
                   <p className="mt-1 text-xs text-[var(--color-muted)]">
-                    Upload para a API — sem parse completo no navegador em bases
-                    grandes.
+                    Upload para a API (Excel no servidor) — sem parse completo no
+                    navegador em bases grandes.
                   </p>
                   {busy && progress ? (
                     <div
@@ -510,7 +516,7 @@ export function AptoolsExtractModal({
                   ref={fileRef}
                   id={fileId}
                   type="file"
-                  accept=".csv,.txt,text/plain,text/csv"
+                  accept=".csv,.txt,.xls,.xlsx,text/plain,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   className="sr-only"
                   disabled={busy}
                   onChange={(e) =>

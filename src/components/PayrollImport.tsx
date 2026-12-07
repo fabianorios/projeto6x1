@@ -75,6 +75,12 @@ export function PayrollImport({
         if (!isFolhaAptoolsNetworkFailure(err)) {
           throw err
         }
+        const name = (file.name || '').toLowerCase()
+        if (name.endsWith('.xls') || name.endsWith('.xlsx')) {
+          throw new Error(
+            'Arquivos Excel (.xls/.xlsx) exigem a API de Folha no servidor. Exporte TXT/CSV ou tente de novo com a API no ar.',
+          )
+        }
       }
       const { text, encoding: enc } = await readCsvFileText(file)
       applyText(text, file.name, enc)
@@ -82,7 +88,7 @@ export function PayrollImport({
       setLoadError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível ler o arquivo TXT/CSV.',
+          : 'Não foi possível ler o arquivo TXT/CSV/Excel.',
       )
     }
   }
@@ -112,16 +118,16 @@ export function PayrollImport({
   return (
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium text-[var(--color-ink)]">
-        Importar folha (TXT / CSV / colar)
+        Importar folha (TXT / CSV / Excel / colar)
       </legend>
       <p className="text-xs text-[var(--color-muted)]">
-        Aceita <strong>.txt</strong> (TAB) ou <strong>.csv</strong> (
-        <strong>;</strong> / <strong>,</strong>); UTF-8 ou Windows-1252;
-        números BR (<code className="text-[11px]">1.234,56</code>). Layout
-        legado ou colunas do extrator Aptools (
-        <code className="text-[11px]">desc_cargo</code>,{' '}
-        <code className="text-[11px]">sid_cargo</code>/
-        <code className="text-[11px]">cod_cargo</code>,{' '}
+        Aceita <strong>.txt</strong> (TAB), <strong>.csv</strong> (
+        <strong>;</strong> / <strong>,</strong>), <strong>.xls</strong> ou{' '}
+        <strong>.xlsx</strong> (Excel no servidor); UTF-8 / Windows-1252 /
+        UTF-16; números BR (<code className="text-[11px]">1.234,56</code>).
+        Layout legado ou colunas do extrator Aptools (
+        <code className="text-[11px]">Desc_cargo</code>,{' '}
+        <code className="text-[11px]">Cod_cargo</code>,{' '}
         <code className="text-[11px]">massa_salarial_base</code>, …).
       </p>
 
@@ -138,12 +144,12 @@ export function PayrollImport({
           htmlFor={fileId}
           className="cursor-pointer border border-[var(--color-line)] bg-white px-3 py-2 text-sm hover:border-[var(--color-accent)]"
         >
-          Escolher TXT/CSV
+          Escolher TXT/CSV/Excel
         </label>
         <input
           id={fileId}
           type="file"
-          accept=".csv,.txt,text/plain,text/csv"
+          accept=".csv,.txt,.xls,.xlsx,text/plain,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="sr-only"
           onChange={(e) => void onFileChange(e.target.files?.[0] ?? null)}
         />

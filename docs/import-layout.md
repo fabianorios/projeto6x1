@@ -1,12 +1,12 @@
-# Layout de importação — folha (CSV)
+# Layout de importação — folha (CSV / TXT / Excel)
 
-Separador: `;` (ponto e vírgula) ou `,` (vírgula). Encoding: UTF-8 ou Windows-1252 (detecção automática no wizard). Números BR (`1.234,56`) aceitos. Primeira linha = cabeçalho.
+Formatos: **TXT** (TAB), **CSV** (`;` / `,`), **XLSX** (ExcelJS no servidor) e **XLS** legado (SheetJS). Encoding texto: UTF-8, Windows-1252 ou UTF-16 (BOM). Números BR (`1.234,56`) aceitos. Excel: horários (fração de dia / `hh:mm`) → `HH:MM`; CNPJ/matrícula preferir coluna texto.
 
 Também aceita colunas do extrator Aptools (`docs/apdata-extractor.sql`): `desc_cargo`, `cod_cc`, `desc_cc` (opcional — descrição do CC via `CCU_D1sCentroCusto`), `qtd_colaboradores`, `massa_salarial_base`, `vr_dia_medio`, `vt_dia_medio`, `dias_trabalho_mes_atual`, etc. Use o modal **Extrair via Aptools** no wizard para copiar a query MSSQL|Oracle.
 
 **Cargo:** além de `cargo`, aceita `Desc_cargo` / `desc_cargo` (descrição) e `Cod_cargo` / `cod_cargo` / `sid_cargo` (código; cabeçalhos case-insensitive; `sid_cargo` alias de `cod_cargo`). Preferência do rótulo: `cargo` → `desc_cargo` → código.
 
-**Aptools TXT:** se a 1ª linha for título (ex. `Export of TISQLGrid ResultSet`), o parser localiza a linha real de cabeçalho. Encoding: UTF-8, Windows-1252 ou UTF-16 (BOM).
+**Aptools / Excel:** se a 1ª linha for título (ex. `Export of TISQLGrid ResultSet`), o parser localiza a linha real de cabeçalho. Em pastas Excel com várias abas, escolhe a aba com mais cabeçalhos de Folha (senão a primeira). Limite de upload: 25 MiB (`POST /api/folha/aptools`).
 
 ## Colunas obrigatórias
 

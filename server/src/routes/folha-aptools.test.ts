@@ -275,6 +275,59 @@ describe("POST /api/folha/aptools", () => {
     assert.equal(body.encoding, "utf-16le");
   });
 
+  it("accepts multipart .xlsx with Cod_cargo/Desc_cargo/T–W", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Massa");
+    ws.addRow([
+      "Cod_cargo",
+      "Desc_cargo",
+      "Cod_cc",
+      "qtd_colaboradores",
+      "massa_salarial_base",
+      "Entrada",
+      "Saída Almoço",
+      "Entrada Almoço",
+      "Saida",
+      "Dias de Folga",
+    ]);
+    const row = ws.addRow([
+      3,
+      "Operador",
+      "10103",
+      2,
+      4400,
+      8 / 24,
+      12 / 24,
+      13 / 24,
+      18 / 24,
+      "Sábado, domingo",
+    ]);
+    for (const col of [6, 7, 8, 9]) row.getCell(col).numFmt = "hh:mm";
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([buf], "folha.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    );
+    const res = await app.request("/api/folha/aptools", {
+      method: "POST",
+      body: form,
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.encoding, "xlsx");
+    assert.equal(body.rowCount, 1);
+    assert.equal(body.payrollRows[0].cargo, "Operador");
+    assert.equal(body.payrollRows[0].codCargo, "3");
+    assert.equal(body.payrollRows[0].entrada, "08:00");
+    assert.equal(body.payrollRows[0].saida, "18:00");
+    assert.equal(body.payrollRows[0].nome, null);
+  });
+
   it("rejects simulate without scenario meta", async () => {
     const form = new FormData();
     form.append(

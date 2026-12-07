@@ -127,19 +127,28 @@ async function parseFromRequest(c: Context): Promise<ExtractOk | ExtractErr> {
 
     if (bytes) {
       const parseStarted = Date.now();
-      const { result, encoding, charCount } = decodeAndParseFolhaBytes(bytes);
-      return {
-        ok: true,
-        wantSimulate,
-        meta,
-        parsed: {
-          rows: stripNome(result.rows),
-          issues: result.issues,
-          encoding,
-          charCount,
-          parseMs: Date.now() - parseStarted,
-        },
-      };
+      try {
+        const { result, encoding, charCount } =
+          await decodeAndParseFolhaBytes(bytes);
+        return {
+          ok: true,
+          wantSimulate,
+          meta,
+          parsed: {
+            rows: stripNome(result.rows),
+            issues: result.issues,
+            encoding,
+            charCount,
+            parseMs: Date.now() - parseStarted,
+          },
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Falha ao ler arquivo Excel/TXT da Folha";
+        return { ok: false, status: 400, error: msg };
+      }
     }
     if (textFallback != null) {
       if (Buffer.byteLength(textFallback, "utf8") > MAX_FOLHA_UPLOAD_BYTES) {
