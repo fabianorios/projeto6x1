@@ -71,10 +71,12 @@ export type PayrollCsvHeader = (typeof PAYROLL_CSV_HEADERS)[number]
 
 /** Folha / Excel header aliases → canonical PAYROLL_CSV_HEADERS. */
 const PAYROLL_HEADER_ALIASES: Record<string, PayrollCsvHeader> = {
-  // Cargo: Aptools / planilha SID = código; desc_cargo already canonical
+  // Cargo: Aptools / planilha — código + descrição (case folded by normalizeHeader)
   sid_cargo: 'cod_cargo',
   id_cargo: 'cod_cargo',
   codigo_cargo: 'cod_cargo',
+  con_cdicargo: 'cod_cargo',
+  car_d1scargo: 'desc_cargo',
   saida_almoco: 'saida_almoco',
   'saída_almoço': 'saida_almoco',
   saida_almoço: 'saida_almoco',
@@ -330,19 +332,49 @@ function detectSeparator(headerLine: string): '\t' | ';' | ',' {
 }
 
 function normalizeHeader(h: string): string {
-  // Folha/Excel often ships `Cod_cargo` / `Desc_cargo` (mixed case) + padded
-  // cells / NBSP / BOM. Map to canonical snake_case before alias lookup.
+  // Folha/Excel/Aptools: `Cod_cargo` / `Desc_cargo` (mixed case), padding,
+  // NBSP, BOM, dots (`Cod.cargo`). Map to canonical snake_case + aliases.
   const raw = h
     .replace(/^\ufeff/, '')
     .normalize('NFKC')
     .replace(/\u00a0/g, ' ')
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, '_')
+    .replace(/[\s.\-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '')
   const aliased = PAYROLL_HEADER_ALIASES[raw]
   return aliased ?? raw
+}
+
+/** How many cells on a line match known payroll headers (after normalize). */
+function scorePayrollHeaderLine(line: string): number {
+  const sep = detectSeparator(line)
+  const cells = splitCsvLine(line, sep).map(normalizeHeader)
+  let score = 0
+  for (const c of cells) {
+    if ((PAYROLL_CSV_HEADERS as readonly string[]).includes(c)) score++
+  }
+  return score
+}
+
+/**
+ * Aptools / Excel often emit a title or blank metadata row before the real
+ * header (`Cod_cargo`…). Pick the first strong header line in the preamble.
+ */
+function findPayrollHeaderLineIndex(lines: string[]): number {
+  const scan = Math.min(lines.length, 40)
+  let bestIdx = 0
+  let bestScore = -1
+  for (let i = 0; i < scan; i++) {
+    const score = scorePayrollHeaderLine(lines[i]!)
+    if (score > bestScore) {
+      bestScore = score
+      bestIdx = i
+    }
+    if (score >= 3) return i
+  }
+  return bestScore >= 2 ? bestIdx : 0
 }
 
 /**
@@ -360,8 +392,8 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     }
   }
 
-  const lines = normalized.split('\n').filter((l) => l.trim() !== '')
-  if (lines.length < 2) {
+  const allLines = normalized.split('\n').filter((l) => l.trim() !== '')
+  if (allLines.length < 2) {
     return {
       rows: [],
       issues: [
@@ -373,8 +405,22 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     }
   }
 
-  const separator = detectSeparator(lines[0])
-  const headerCells = splitCsvLine(lines[0], separator).map(normalizeHeader)
+  const headerIdx = findPayrollHeaderLineIndex(allLines)
+  const lines = allLines.slice(headerIdx)
+  if (lines.length < 2) {
+    return {
+      rows: [],
+      issues: [
+        {
+          line: headerIdx + 1,
+          message: 'CSV precisa de cabeçalho + ao menos uma linha de dados.',
+        },
+      ],
+    }
+  }
+
+  const separator = detectSeparator(lines[0]!)
+  const headerCells = splitCsvLine(lines[0]!, separator).map(normalizeHeader)
   const index: Partial<Record<PayrollCsvHeader, number>> = {}
   for (let i = 0; i < headerCells.length; i++) {
     const h = headerCells[i] as PayrollCsvHeader
@@ -396,12 +442,14 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
     index.massa_salarial_base !== undefined ||
     index.qtd_colaboradores !== undefined
 
+  const headerLineNo = headerIdx + 1
+
   if (!hasNative) {
     for (const req of REQUIRED_HEADERS_LEGACY) {
       if (req === 'cargo') {
         if (!hasCargoHeader) {
           issues.push({
-            line: 1,
+            line: headerLineNo,
             message: 'Cabeçalho obrigatório ausente: cargo',
           })
         }
@@ -409,12 +457,16 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
       }
       if (index[req] === undefined) {
         issues.push({
-          line: 1,
+          line: headerLineNo,
           message: `Cabeçalho obrigatório ausente: ${req}`,
         })
       }
     }
-    if (issues.some((i) => i.line === 1 && i.message.includes('ausente'))) {
+    if (
+      issues.some(
+        (i) => i.line === headerLineNo && i.message.includes('ausente'),
+      )
+    ) {
       return { rows: [], issues }
     }
   } else {
@@ -423,18 +475,22 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
       index.centro_custo !== undefined || index.cod_cc !== undefined
     if (!hasCargoHeader) {
       issues.push({
-        line: 1,
+        line: headerLineNo,
         message:
           'Cabeçalho obrigatório ausente: cargo, desc_cargo ou sid_cargo/cod_cargo',
       })
     }
     if (!hasCc) {
       issues.push({
-        line: 1,
+        line: headerLineNo,
         message: 'Cabeçalho obrigatório ausente: centro_custo ou cod_cc',
       })
     }
-    if (issues.some((i) => i.line === 1 && i.message.includes('ausente'))) {
+    if (
+      issues.some(
+        (i) => i.line === headerLineNo && i.message.includes('ausente'),
+      )
+    ) {
       return { rows: [], issues }
     }
   }
@@ -448,8 +504,8 @@ export function parsePayrollCsv(text: string): PayrollParseResult {
   const rows: PayrollRow[] = []
 
   for (let li = 1; li < lines.length; li++) {
-    const lineNo = li + 1
-    const cols = splitCsvLine(lines[li], separator)
+    const lineNo = headerIdx + li + 1
+    const cols = splitCsvLine(lines[li]!, separator)
 
     const cargo =
       cell(cols, 'cargo') ||

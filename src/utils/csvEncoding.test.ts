@@ -28,6 +28,17 @@ describe('csvEncoding', () => {
     assert.ok(r.text.includes('salário'), r.text)
     assert.equal(countReplacements(r.text), 0)
   })
+
+  it('decodes UTF-16 LE BOM (Excel Unicode Text)', () => {
+    const text = 'Cod_cargo\tDesc_cargo\n3\tOp'
+    const buf = Buffer.from(`\ufeff${text}`, 'utf16le')
+    const r = decodeCsvBuffer(
+      buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    )
+    assert.equal(r.encoding, 'utf-16le')
+    assert.ok(r.text.includes('Cod_cargo'))
+    assert.ok(r.text.includes('Desc_cargo'))
+  })
 })
 
 describe('parsePayrollTolerant + BR numbers', () => {

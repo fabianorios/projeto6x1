@@ -1,8 +1,8 @@
 /**
- * Tolerant CSV text decoding: UTF-8 (with BOM) or Windows-1252.
+ * Tolerant CSV text decoding: UTF-8 (with BOM), UTF-16, or Windows-1252.
  */
 
-export type CsvEncoding = 'utf-8' | 'windows-1252'
+export type CsvEncoding = 'utf-8' | 'windows-1252' | 'utf-16le' | 'utf-16be'
 
 const REPLACEMENT = '\uFFFD'
 
@@ -35,13 +35,27 @@ function scoreDecoded(text: string): number {
 }
 
 /**
- * Decode CSV bytes trying UTF-8 first, falling back to Windows-1252
- * when UTF-8 produces more mojibake (typical Aptools export from Windows).
+ * Decode CSV bytes trying UTF-16 BOM, then UTF-8, falling back to
+ * Windows-1252 when UTF-8 produces more mojibake (Aptools / Excel).
  */
 export function decodeCsvBuffer(buffer: ArrayBuffer): {
   text: string
   encoding: CsvEncoding
 } {
+  const bytes = new Uint8Array(buffer)
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return {
+      text: stripBom(decodeWith('utf-16le', buffer)),
+      encoding: 'utf-16le',
+    }
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return {
+      text: stripBom(decodeWith('utf-16be', buffer)),
+      encoding: 'utf-16be',
+    }
+  }
+
   const utf8 = stripBom(decodeWith('utf-8', buffer))
   const win = stripBom(decodeWith('windows-1252', buffer))
 
