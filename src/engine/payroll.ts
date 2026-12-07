@@ -330,11 +330,17 @@ function detectSeparator(headerLine: string): '\t' | ';' | ',' {
 }
 
 function normalizeHeader(h: string): string {
+  // Folha/Excel often ships `Cod_cargo` / `Desc_cargo` (mixed case) + padded
+  // cells / NBSP / BOM. Map to canonical snake_case before alias lookup.
   const raw = h
+    .replace(/^\ufeff/, '')
+    .normalize('NFKC')
+    .replace(/\u00a0/g, ' ')
     .trim()
     .toLowerCase()
-    .replace(/^\ufeff/, '')
-    .replace(/\s+/g, '_')
+    .replace(/[\s-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
   const aliased = PAYROLL_HEADER_ALIASES[raw]
   return aliased ?? raw
 }

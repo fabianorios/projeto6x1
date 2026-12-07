@@ -267,6 +267,25 @@ describe('payroll CSV backward-compat + extractor columns', () => {
     assert.equal(rows[0].descCc, null)
   })
 
+  it('accepts Exact Excel headers Cod_cargo + Desc_cargo (case + padding)', () => {
+    // Real Folha/Quadro export shape: mixed-case + trailing spaces in cells.
+    const csv = [
+      'Cod_empresa;Cod_filial;Cod_cc  ;Desc_cc;Cod_cargo;Desc_cargo                                 ;Nome;Carga_horaria_mensal;Escala_atual;Carga_semanal_atual',
+      '1;1;10103;Operacoes;3;Operador de Caixa; ;220;6x1;44',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(
+      issues.filter((i) => i.message.includes('Cabeçalho obrigatório')).length,
+      0,
+      JSON.stringify(issues),
+    )
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.cargo, 'Operador de Caixa')
+    assert.equal(rows[0]!.codCargo, '3')
+    assert.equal(rows[0]!.descCargo, 'Operador de Caixa')
+    assert.equal(rows[0]!.centroCusto, '10103')
+  })
+
   it('accepts sid_cargo (código) + desc_cargo as cargo (legacy-shaped sheet)', () => {
     const csv = [
       'sid_cargo;desc_cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo;quantidade',
