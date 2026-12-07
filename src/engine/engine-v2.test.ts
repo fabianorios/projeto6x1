@@ -286,6 +286,49 @@ describe('payroll CSV backward-compat + extractor columns', () => {
     assert.equal(rows[0]!.centroCusto, '10103')
   })
 
+  it('skips Aptools title preamble before Cod_cargo/Desc_cargo TAB header', () => {
+    // Repro: first line is title → old parser treated it as header →
+    // "Cabeçalho obrigatório ausente: cargo" even with Cod_cargo on line 2.
+    const txt = [
+      'Export of TISQLGrid ResultSet',
+      [
+        'Cod_empresa',
+        'Cod_filial',
+        'Cod_cc',
+        'Cod_cargo',
+        'Desc_cargo',
+        'qtd_colaboradores',
+        'massa_salarial_base',
+        'carga_semanal_atual',
+        'escala_atual',
+      ].join('\t'),
+      ['1', '1', '10103', '3', 'Operador de Caixa', '2', '4.400,00', '44', '6x1'].join(
+        '\t',
+      ),
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(txt)
+    assert.equal(
+      issues.filter((i) => i.message.includes('Cabeçalho obrigatório')).length,
+      0,
+      JSON.stringify(issues),
+    )
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.cargo, 'Operador de Caixa')
+    assert.equal(rows[0]!.codCargo, '3')
+    assert.equal(rows[0]!.descCargo, 'Operador de Caixa')
+  })
+
+  it('accepts Cod.cargo / Desc.cargo (dot separators)', () => {
+    const csv = [
+      'Cod.cargo;Desc.cargo;Cod.cc;qtd_colaboradores;massa_salarial_base',
+      '3;Operador;101;1;2.200,00',
+    ].join('\n')
+    const { rows, issues } = parsePayrollCsv(csv)
+    assert.equal(issues.length, 0, JSON.stringify(issues))
+    assert.equal(rows[0]!.cargo, 'Operador')
+    assert.equal(rows[0]!.codCargo, '3')
+  })
+
   it('accepts sid_cargo (código) + desc_cargo as cargo (legacy-shaped sheet)', () => {
     const csv = [
       'sid_cargo;desc_cargo;salario;carga_horaria_mensal;carga_horaria_semanal;centro_custo;quantidade',

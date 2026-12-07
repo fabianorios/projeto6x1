@@ -216,6 +216,65 @@ describe("POST /api/folha/aptools", () => {
     assert.equal(body.rowCount, 0);
   });
 
+  it("accepts Cod_cargo/Desc_cargo TAB with Aptools title preamble", async () => {
+    const tab = [
+      "Export of TISQLGrid ResultSet",
+      [
+        "Cod_empresa",
+        "Cod_filial",
+        "Cod_cc",
+        "Cod_cargo",
+        "Desc_cargo",
+        "qtd_colaboradores",
+        "massa_salarial_base",
+        "carga_semanal_atual",
+        "escala_atual",
+      ].join("\t"),
+      ["1", "1", "10103", "3", "Operador", "2", "4.400,00", "44", "6x1"].join(
+        "\t",
+      ),
+    ].join("\n");
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([tab], "folha-cod-cargo.txt", { type: "text/plain" }),
+    );
+    const res = await app.request("/api/folha/aptools", {
+      method: "POST",
+      body: form,
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.rowCount, 1);
+    assert.equal(body.payrollRows[0].cargo, "Operador");
+    assert.equal(body.payrollRows[0].codCargo, "3");
+    assert.equal(body.payrollRows[0].descCargo, "Operador");
+  });
+
+  it("accepts UTF-16 LE Cod_cargo/Desc_cargo multipart upload", async () => {
+    const tab = [
+      "Cod_cargo\tDesc_cargo\tCod_cc\tqtd_colaboradores\tmassa_salarial_base\tcarga_semanal_atual\tescala_atual",
+      "3\tOperador\t10103\t2\t4.400,00\t44\t6x1",
+    ].join("\n");
+    const utf16 = Buffer.from(`\ufeff${tab}`, "utf16le");
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([utf16], "folha-utf16.txt", { type: "text/plain" }),
+    );
+    const res = await app.request("/api/folha/aptools", {
+      method: "POST",
+      body: form,
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.rowCount, 1);
+    assert.equal(body.payrollRows[0].cargo, "Operador");
+    assert.equal(body.encoding, "utf-16le");
+  });
+
   it("rejects simulate without scenario meta", async () => {
     const form = new FormData();
     form.append(

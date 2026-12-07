@@ -5,7 +5,7 @@
 
 import { parsePayrollCsv, type PayrollParseResult } from "./shared-engine.js";
 
-export type FolhaEncoding = "utf-8" | "windows-1252";
+export type FolhaEncoding = "utf-8" | "windows-1252" | "utf-16le" | "utf-16be";
 
 const REPLACEMENT = "\uFFFD";
 export const MAX_FOLHA_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB aggregated Folha
@@ -32,11 +32,26 @@ function decodeWith(label: FolhaEncoding, buffer: ArrayBuffer): string {
   return new TextDecoder(label, { fatal: false }).decode(buffer);
 }
 
-/** Decode Folha bytes: UTF-8 first, Windows-1252 if fewer mojibake. */
+/** Decode Folha bytes: UTF-16 BOM, else UTF-8, else Windows-1252. */
 export function decodeFolhaBuffer(buffer: ArrayBuffer): {
   text: string;
   encoding: FolhaEncoding;
 } {
+  const bytes = new Uint8Array(buffer);
+  // Excel "Unicode Text" / Notepad UTF-16 often used for Aptools paste→file.
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return {
+      text: stripBom(decodeWith("utf-16le", buffer)),
+      encoding: "utf-16le",
+    };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return {
+      text: stripBom(decodeWith("utf-16be", buffer)),
+      encoding: "utf-16be",
+    };
+  }
+
   const utf8 = stripBom(decodeWith("utf-8", buffer));
   const win = stripBom(decodeWith("windows-1252", buffer));
 
